@@ -934,6 +934,34 @@ export function pickOpenTrialIdsForPaymentLink(
  return { trialIds, leftoverCount: open.length - trialIds.length }
 }
 
+export type TrialPaymentLinkPlan =
+ | { action: "link"; trialIds: string[]; leftoverCount: number }
+ | { action: "already-linked"; trialIds: string[]; leftoverCount: number }
+ | { action: "skip" }
+
+/**
+ * 收款頁會呼叫兩次（insertPaymentRecord → markPaymentReceived，再 linkTrialsAfterPayment）。
+ * 第二次若把「已掛此單」當成沒有開著試堂，會誤報「部分試堂未自動關聯」。
+ */
+export function resolveTrialPaymentLinkPlan(params: {
+ unlinkedOpen: Array<{ id: string; trialDate: string }>
+ alreadyOnThisPaymentIds: string[]
+}): TrialPaymentLinkPlan {
+ const already = [
+  ...new Set(params.alreadyOnThisPaymentIds.map((id) => id.trim()).filter(Boolean)),
+ ]
+ if (already.length > 0) {
+  return {
+   action: "already-linked",
+   trialIds: already,
+   leftoverCount: params.unlinkedOpen.length,
+  }
+ }
+ const picked = pickOpenTrialIdsForPaymentLink(params.unlinkedOpen)
+ if (picked.trialIds.length === 0) return { action: "skip" }
+ return { action: "link", trialIds: picked.trialIds, leftoverCount: picked.leftoverCount }
+}
+
 function parseTrialHm(raw: string | null | undefined): number | null {
  if (!raw) return null
  return parseHm(String(raw).slice(0, 5))
@@ -1213,6 +1241,7 @@ export type LinkOpenTrialsToPaymentResult = {
 /**
  * 已收款單據回寫開著試堂的 payment_id，並通知老師（上點名紙條件）。
  * 同生＋班：掛最近試堂日那一組（連堂同日多筆一併掛）；較早的未掛列會提示。
+ * 已掛此單的重試視為成功（不出「未自動關聯」），且不重發老師通知。
  * 待收款／未收款單據不可呼叫（應在確認收款後才掛）。
  */
 export async function linkOpenTrialsToPayment(params: {
@@ -1222,6 +1251,7 @@ export async function linkOpenTrialsToPayment(params: {
 }): Promise<LinkOpenTrialsToPaymentResult> {
  if (!supabase) throw new Error("Supabase 未設定")
  const linkedTrialIds: string[] = []
+ const newlyLinkedIds: string[] = []
  const skippedMessages: string[] = []
  const { data: payRow, error: payErr } = await supabase
   .from("payments")
@@ -1243,38 +1273,59 @@ export async function linkOpenTrialsToPayment(params: {
  if (classIds.length === 0) return { linkedTrialIds, skippedMessages }
 
  for (const classId of classIds) {
-  const { data, error } = await supabase
+  const { data: unlinkedRows, error: unlinkedErr } = await supabase
    .from("trial_sessions")
    .select("id, status, trial_date, payment_id")
    .eq("student_id", params.studentId)
    .eq("class_id", classId)
    .is("payment_id", null)
    .order("trial_date", { ascending: false })
-  if (error) throw error
-  const open = (data ?? [])
+  if (unlinkedErr) throw unlinkedErr
+  const { data: alreadyRows, error: alreadyErr } = await supabase
+   .from("trial_sessions")
+   .select("id")
+   .eq("student_id", params.studentId)
+   .eq("class_id", classId)
+   .eq("payment_id", params.paymentId)
+  if (alreadyErr) throw alreadyErr
+  const alreadyOnThisPaymentIds = (alreadyRows ?? []).map((row) =>
+   String((row as { id: string }).id)
+  )
+  const unlinkedOpen = (unlinkedRows ?? [])
    .filter((row) => isTrialStatusOpen((row as { status?: string }).status))
    .map((row) => ({
     id: String((row as { id: string }).id),
     trialDate: String((row as { trial_date?: string }).trial_date ?? ""),
    }))
-  const picked = pickOpenTrialIdsForPaymentLink(open)
-  if (picked.trialIds.length === 0) {
+  const plan = resolveTrialPaymentLinkPlan({
+   unlinkedOpen,
+   alreadyOnThisPaymentIds,
+  })
+  if (plan.action === "already-linked") {
+   linkedTrialIds.push(...plan.trialIds)
+   if (plan.leftoverCount > 0) {
+    skippedMessages.push(`同班另有 ${plan.leftoverCount} 筆較早的開著試堂未掛此單`)
+   }
+   continue
+  }
+  if (plan.action === "skip") {
    skippedMessages.push(`該班無未關聯收據的開著試堂`)
    continue
   }
   const { error: upErr } = await supabase
    .from("trial_sessions")
    .update({ payment_id: params.paymentId, updated_at: new Date().toISOString() })
-   .in("id", picked.trialIds)
+   .in("id", plan.trialIds)
    .is("payment_id", null)
   if (upErr) throw upErr
-  linkedTrialIds.push(...picked.trialIds)
-  if (picked.leftoverCount > 0) {
-   skippedMessages.push(`同班另有 ${picked.leftoverCount} 筆較早的開著試堂未掛此單`)
+  linkedTrialIds.push(...plan.trialIds)
+  newlyLinkedIds.push(...plan.trialIds)
+  if (plan.leftoverCount > 0) {
+   skippedMessages.push(`同班另有 ${plan.leftoverCount} 筆較早的開著試堂未掛此單`)
   }
  }
- if (linkedTrialIds.length > 0) {
-  void notifyTeachersOfConfirmedTrials(linkedTrialIds)
+ if (newlyLinkedIds.length > 0) {
+  void notifyTeachersOfConfirmedTrials(newlyLinkedIds)
  }
  return { linkedTrialIds, skippedMessages }
 }

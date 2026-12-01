@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
  pickOpenTrialIdsForPaymentLink,
+ resolveTrialPaymentLinkPlan,
  trialCanRecordLost,
  trialCanReleaseSchedule,
  trialCanRecordOutcome,
@@ -59,6 +60,47 @@ describe("pickOpenTrialIdsForPaymentLink", () => {
 
  it("沒有開著試堂", () => {
   expect(pickOpenTrialIdsForPaymentLink([])).toEqual({ trialIds: [], leftoverCount: 0 })
+ })
+})
+
+describe("resolveTrialPaymentLinkPlan", () => {
+ it("已掛此單則視為成功，不再誤報沒有開著試堂", () => {
+  expect(
+   resolveTrialPaymentLinkPlan({
+    unlinkedOpen: [],
+    alreadyOnThisPaymentIds: ["t1"],
+   })
+  ).toEqual({ action: "already-linked", trialIds: ["t1"], leftoverCount: 0 })
+ })
+
+ it("已掛此單時不把較早未掛列再掛上去", () => {
+  expect(
+   resolveTrialPaymentLinkPlan({
+    unlinkedOpen: [{ id: "old", trialDate: "2026-09-13" }],
+    alreadyOnThisPaymentIds: ["t1"],
+   })
+  ).toEqual({ action: "already-linked", trialIds: ["t1"], leftoverCount: 1 })
+ })
+
+ it("尚未掛單且沒有開著試堂才 skip", () => {
+  expect(
+   resolveTrialPaymentLinkPlan({
+    unlinkedOpen: [],
+    alreadyOnThisPaymentIds: [],
+   })
+  ).toEqual({ action: "skip" })
+ })
+
+ it("尚未掛單則掛最近試堂日", () => {
+  expect(
+   resolveTrialPaymentLinkPlan({
+    unlinkedOpen: [
+     { id: "old", trialDate: "2026-09-13" },
+     { id: "new", trialDate: "2026-09-20" },
+    ],
+    alreadyOnThisPaymentIds: [],
+   })
+  ).toEqual({ action: "link", trialIds: ["new"], leftoverCount: 1 })
  })
 })
 
