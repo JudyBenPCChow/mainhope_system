@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react"
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
 import { CalendarPlus, ChevronLeft, ChevronRight } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { HintTooltip } from "@/components/ui/tooltip"
 import { useAppBanner } from "@/lib/appBanner"
 import { formatUnknownError } from "@/lib/formatUnknownError"
 import { downloadHomeworkDutyCalendarIcs } from "@/lib/homeworkDutyCalendarExport"
@@ -12,23 +13,27 @@ import { cn } from "@/lib/utils"
 import { useIsMobile } from "@/hooks/use-mobile"
 
 import { HomeworkDayLogsSection } from "./HomeworkDayLogsSection"
-import { BulkCustomTimeDialog } from "./availEditor"
+import { BulkCustomTimeDialog, SubmitAvailConfirmDialog } from "./availEditor"
 import { HomeworkDutyMonthCalendar } from "./HomeworkDutyMonthCalendar"
 import {
   HOMEWORK_DIVISION_LABEL,
   HOMEWORK_DIVISION_ORDER,
-  SUBMIT_DEADLINE_NOTE,
   academicYearMonthBounds,
+  availWindow,
   clampYearMonth,
   currentYearMonth,
-  formatAvailLabel,
+  formatAvailCellLabel,
+  formatAvailConfirmLabel,
   formatYearMonthLabel,
   getAvailEntry,
   holidaysInYearMonth,
   homeworkDefaultRoomA,
+  listReportedAvailLines,
   listRosterMonthDays,
   myDutyDays,
   myDutyRoomLabel,
+  patchTeacherAvail,
+  setTeacherAvailRow,
   shiftYearMonth,
   summarizeOverview,
   teacherVisibleDutyDays,
@@ -86,9 +91,16 @@ export function TeacherHomeworkWorkbench({
 }) {
   const { pushBanner } = useAppBanner()
   const isMobile = useIsMobile()
-  const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [customOpen, setCustomOpen] = useState(false)
+  const [customSeed, setCustomSeed] = useState<{ start: string; end: string } | null>(null)
+  const [customKeys, setCustomKeys] = useState<string[]>([])
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const [persisting, setPersisting] = useState(false)
+  const [undoRow, setUndoRow] = useState<Record<string, AvailEntry> | null>(null)
+  const [flashKeys, setFlashKeys] = useState<Set<string>>(() => new Set())
+  const flashTimer = useRef<number | null>(null)
+  const persistDepth = useRef(0)
+  const editGen = useRef(0)
   const myStatus = submitStatus[teacherId] ?? "未交"
   const published = rosterPublishStatus === "已發布"
   const readOnly = myStatus === "已提交"
@@ -99,8 +111,16 @@ export function TeacherHomeworkWorkbench({
   const canShiftMonth = Boolean(onRosterMonthChange)
 
   useEffect(() => {
-    setSelected(new Set())
+    setUndoRow(null)
+    setConfirmOpen(false)
   }, [rosterMonthKey])
+
+  useEffect(
+    () => () => {
+      if (flashTimer.current != null) window.clearTimeout(flashTimer.current)
+    },
+    []
+  )
 
   const goDutyMonth = (delta: number) => {
     if (!onRosterMonthChange) return
@@ -221,22 +241,31 @@ export function TeacherHomeworkWorkbench({
     [rosterDays]
   )
 
-  const selectedCount = selected.size
+  const weekdayCount = selectableKeys.length
+  const reportedLines = useMemo(
+    () => listReportedAvailLines(avail, teacherId, rosterDays),
+    [avail, teacherId, rosterDays]
+  )
+  const reportedCount = reportedLines.length
 
-  const ensureEditable = () => {
-    if (readOnly) {
-      pushBanner({
-        title: "無法修改",
-        tone: "warning",
-        message: "已提交後請先「撤回修改」再改。",
-      })
-      return false
-    }
-    return true
+  const flashDays = (keys: readonly string[]) => {
+    setFlashKeys(new Set(keys))
+    if (flashTimer.current != null) window.clearTimeout(flashTimer.current)
+    flashTimer.current = window.setTimeout(() => setFlashKeys(new Set()), 1000)
   }
 
-  const persistDraftOrSubmit = async (status: "草稿" | "已提交") => {
+  const beginPersist = () => {
+    persistDepth.current += 1
     setPersisting(true)
+  }
+
+  const endPersist = () => {
+    persistDepth.current = Math.max(0, persistDepth.current - 1)
+    if (persistDepth.current === 0) setPersisting(false)
+  }
+
+  const persistStatus = async (status: "草稿" | "已提交") => {
+    beginPersist()
     try {
       await onPersistTeacherAvail(teacherId, status)
       return true
@@ -248,75 +277,122 @@ export function TeacherHomeworkWorkbench({
       })
       return false
     } finally {
-      setPersisting(false)
+      endPersist()
     }
   }
 
-  const applyToSelected = async (entry: AvailEntry | null) => {
-    if (!ensureEditable()) return
-    if (selectedCount === 0) {
-      pushBanner({ title: "請先剔選日子", tone: "warning", message: "先剔選要設定的日子。" })
-      return
-    }
+  const commitNext = async (
+    produce: (prev: AllTeacherAvailability) => AllTeacherAvailability,
+    flash: readonly string[],
+    status: "草稿" | "已提交" = "草稿"
+  ) => {
+    let previous: AllTeacherAvailability | null = null
+    let snapshot: AllTeacherAvailability | null = null
     setAvail((prev) => {
-      const nextRow = { ...(prev[teacherId] ?? {}) }
-      for (const key of selected) {
-        if (entry == null) delete nextRow[key]
-        else nextRow[key] = entry
-      }
-      return { ...prev, [teacherId]: nextRow }
+      previous = prev
+      snapshot = produce(prev)
+      return snapshot
     })
-    const ok = await persistDraftOrSubmit("草稿")
-    if (!ok) return
-    setSelected(new Set())
-    pushBanner({
-      title: "已套用",
-      tone: "success",
-      message:
-        entry == null
-          ? `已清除 ${selectedCount} 日報更。`
-          : entry.kind === "full"
-            ? `已將 ${selectedCount} 日設為全節。`
-            : `已將 ${selectedCount} 日設為 ${entry.start}–${entry.end}。`,
+    if (flash.length > 0) flashDays(flash)
+    const saved = snapshot
+    const prior = previous
+    const ok = await persistStatus(status)
+    if (!ok && saved && prior) {
+      setAvail((current) => (current === saved ? prior : current))
+    }
+    return ok
+  }
+
+  const openCustomForKeys = (keys: readonly string[]) => {
+    const first = keys[0]
+    const entry = first ? getAvailEntry(avail, teacherId, first) : null
+    setCustomSeed(entry ? availWindow(entry) : null)
+    setCustomKeys([...keys])
+    setCustomOpen(true)
+  }
+
+  const applyCustomTime = (start: string, end: string) => {
+    if (readOnly || customKeys.length === 0) return
+    editGen.current += 1
+    setUndoRow(null)
+    const updates: Record<string, AvailEntry> = {}
+    for (const key of customKeys) updates[key] = { kind: "custom", start, end }
+    const count = customKeys.length
+    const label = formatAvailConfirmLabel({ kind: "custom", start, end })
+    void commitNext((prev) => patchTeacherAvail(prev, teacherId, updates), customKeys).then((ok) => {
+      if (!ok) return
+      pushBanner({
+        title: "已記入，尚未提交",
+        tone: "info",
+        message: `已將 ${count} 日改為${label}。`,
+      })
     })
   }
 
   const toggleDay = (key: string) => {
-    if (!ensureEditable()) return
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
+    if (readOnly) return
+    editGen.current += 1
+    setUndoRow(null)
+    void commitNext((prev) => {
+      const existing = getAvailEntry(prev, teacherId, key)
+      return patchTeacherAvail(prev, teacherId, { [key]: existing ? null : { kind: "full" } })
+    }, [key])
+  }
+
+  const fillAllWeekdays = () => {
+    if (readOnly || weekdayCount === 0) return
+    const updates: Record<string, AvailEntry> = {}
+    for (const key of selectableKeys) updates[key] = { kind: "full" }
+    const gen = editGen.current + 1
+    editGen.current = gen
+    let previousRow: Record<string, AvailEntry> | null = null
+    void commitNext((prev) => {
+      previousRow = { ...(prev[teacherId] ?? {}) }
+      return patchTeacherAvail(prev, teacherId, updates)
+    }, selectableKeys).then((ok) => {
+      if (gen !== editGen.current || !ok || !previousRow) return
+      setUndoRow(previousRow)
+      pushBanner({
+        title: "已記入，尚未提交",
+        tone: "info",
+        message: `已將 ${weekdayCount} 日記為全節 15:30–20:00。`,
+      })
     })
   }
 
-  const selectAllWeekdays = () => {
-    if (!ensureEditable()) return
-    setSelected(new Set(selectableKeys))
+  const undoFill = () => {
+    if (readOnly || !undoRow) return
+    const row = undoRow
+    editGen.current += 1
+    setUndoRow(null)
+    void commitNext((prev) => setTeacherAvailRow(prev, teacherId, row), selectableKeys).then((ok) => {
+      if (!ok) return
+      pushBanner({ title: "已還原", tone: "info", message: "已回復剛才的報更。" })
+    })
   }
-
-  const clearSelection = () => setSelected(new Set())
 
   const saveDraft = async () => {
-    const ok = await persistDraftOrSubmit("草稿")
+    const ok = await persistStatus("草稿")
     if (!ok) return
-    pushBanner({ title: "已儲存", tone: "success", message: "草稿已儲存。" })
+    pushBanner({ title: "已儲存", tone: "success", message: "草稿已儲存。尚未提交。" })
   }
 
-  const submit = async () => {
-    const ok = await persistDraftOrSubmit("已提交")
+  const confirmSubmit = async () => {
+    if (reportedLines.length === 0) return
+    const count = reportedLines.length
+    const ok = await persistStatus("已提交")
     if (!ok) return
-    setSelected(new Set())
+    setConfirmOpen(false)
+    setUndoRow(null)
     pushBanner({
       title: "已提交",
       tone: "success",
-      message: `${monthLabel} 報更已提交。`,
+      message: `${monthLabel} 已提交 ${count} 日。`,
     })
   }
 
   const withdraw = async () => {
-    const ok = await persistDraftOrSubmit("草稿")
+    const ok = await persistStatus("草稿")
     if (!ok) return
     pushBanner({ title: "已撤回", tone: "info", message: "已改回草稿，可繼續修改。" })
   }
@@ -375,7 +451,9 @@ export function TeacherHomeworkWorkbench({
             ) : null}
           </div>
 
-          <p className="text-xs text-muted-foreground">{SUBMIT_DEADLINE_NOTE}</p>
+          {readOnly ? (
+            <p className="text-sm text-muted-foreground">要修改請先按撤回修改。</p>
+          ) : null}
 
           <div
             className={cn(
@@ -384,60 +462,31 @@ export function TeacherHomeworkWorkbench({
             )}
           >
             <span className="text-sm text-muted-foreground">
-              已剔 <span className="font-medium tabular-nums text-foreground">{selectedCount}</span>{" "}
-              日
+              本月已報{" "}
+              <span className="font-medium tabular-nums text-foreground">{reportedCount}</span> 日
             </span>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={readOnly}
-              onClick={selectAllWeekdays}
+              disabled={readOnly || persisting || weekdayCount === 0}
+              onClick={fillAllWeekdays}
             >
-              剔全部平日
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={readOnly || selectedCount === 0}
-              onClick={clearSelection}
-            >
-              取消剔選
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={readOnly || persisting || selectedCount === 0}
-              onClick={() => void applyToSelected({ kind: "full" })}
-            >
-              設為全節
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={readOnly || persisting || selectedCount === 0}
-              onClick={() => {
-                if (!ensureEditable()) return
-                setCustomOpen(true)
-              }}
-            >
-              輸入時間
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={readOnly || persisting || selectedCount === 0}
-              onClick={() => void applyToSelected(null)}
-            >
-              清除報更
+              全部平日（{weekdayCount} 日）
             </Button>
           </div>
 
+          {undoRow ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
+              <p className="text-sm">已將全部平日記為全節，尚未提交。</p>
+              <Button type="button" size="sm" variant="outline" disabled={persisting} onClick={undoFill}>
+                還原
+              </Button>
+            </div>
+          ) : null}
+
           <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-            <div className="grid grid-cols-7 border-b border-border bg-muted/40 text-center text-xs font-medium text-muted-foreground">
+            <div className="grid grid-cols-7 border-b border-neutral-500 bg-muted/40 text-center text-xs font-medium text-muted-foreground">
               {MONTH_CALENDAR_WEEK_HEADERS.map((h) => (
                 <div key={h} className="px-1 py-2">
                   {h}
@@ -447,71 +496,87 @@ export function TeacherHomeworkWorkbench({
             <div className="grid grid-cols-7">
               {calendarCells.map((day, idx) => {
                 if (!day) {
-                  return <div key={`pad-${idx}`} className="min-h-[4.5rem] border-b border-r border-border/60 bg-muted/10" />
+                  return <div key={`pad-${idx}`} className="min-h-[4.5rem] border-b border-r border-neutral-500 bg-muted/10" />
                 }
                 const entry = getAvailEntry(avail, teacherId, day.key)
-                const isSelected = selected.has(day.key)
-                const label = formatAvailLabel(entry)
+                const cellLabel = formatAvailCellLabel(entry)
                 const canPick = day.selectable && !readOnly
+                const flashed = flashKeys.has(day.key)
+                const timeLabel = entry ? formatAvailConfirmLabel(entry) : "未報"
+                const isWeekend = day.weekdayIndex === 0 || day.weekdayIndex === 6
+                const isHoliday = Boolean(day.holidayLabel) && !isWeekend
 
                 return (
-                  <button
+                  <div
                     key={day.key}
-                    type="button"
-                    disabled={!canPick && !day.selectable}
-                    onClick={() => {
-                      if (!day.selectable) return
-                      toggleDay(day.key)
-                    }}
-                    aria-pressed={isSelected}
-                    aria-label={`${day.key} 星期${day.weekdayChar}${entry ? `，${label}` : "，未報"}${isSelected ? "，已剔" : ""}`}
                     className={cn(
-                      "relative flex min-h-[4.5rem] flex-col items-start gap-1 border-b border-r border-border/60 p-1.5 text-left transition-colors sm:p-2",
-                      !day.selectable && "bg-muted/20 text-muted-foreground",
-                      day.selectable && Boolean(entry) && "bg-warning/15",
-                      day.selectable && !readOnly && !entry && "hover:bg-muted/30",
-                      day.selectable && !readOnly && Boolean(entry) && "hover:bg-warning/25",
-                      isSelected && "ring-2 ring-inset ring-primary",
-                      isSelected && !entry && "bg-primary/10",
-                      readOnly && day.selectable && "opacity-80"
+                      "relative flex min-h-[4.5rem] flex-col items-start gap-1 border-b border-r border-neutral-500 p-1.5 text-left sm:p-2",
+                      isHoliday && "bg-neutral-200 text-neutral-700",
+                      isWeekend && "bg-neutral-300 text-neutral-800",
+                      day.selectable && Boolean(entry) && "bg-primary/10",
+                      flashed && "bg-primary/20"
                     )}
                   >
-                    <span className="flex w-full items-center justify-between gap-1">
+                    <button
+                      type="button"
+                      disabled={!canPick}
+                      onClick={() => {
+                        if (!day.selectable || readOnly) return
+                        toggleDay(day.key)
+                      }}
+                      aria-pressed={Boolean(entry)}
+                      aria-label={`${day.key} 星期${day.weekdayChar}${entry ? "，取消報更" : "，報全節"}`}
+                      className={cn(
+                        "flex w-full items-center justify-between gap-1 rounded-sm text-left",
+                        canPick && !entry && "hover:opacity-80",
+                        readOnly && "cursor-default"
+                      )}
+                    >
                       <span className="text-sm font-medium tabular-nums">{day.day}</span>
-                      {day.selectable ? (
+                      {entry ? (
                         <span
-                          className={cn(
-                            "flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px]",
-                            isSelected
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-background text-transparent"
-                          )}
+                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-primary bg-primary text-[10px] text-primary-foreground"
                           aria-hidden
                         >
                           ✓
                         </span>
                       ) : null}
-                    </span>
+                    </button>
                     {!day.selectable ? (
-                      day.weekdayIndex === 0 || day.weekdayIndex === 6 ? (
-                        <span className="text-[10px] text-muted-foreground">週末</span>
+                      isWeekend ? (
+                        <span className="text-[10px]">週末</span>
                       ) : day.holidayLabel ? (
-                        <span className="text-[10px] text-muted-foreground">放假</span>
+                        <span className="text-[10px] leading-tight">
+                          功輔班假期（{day.holidayLabel.trim()}）
+                        </span>
                       ) : null
+                    ) : entry && canPick ? (
+                      <HintTooltip hint="點擊修改時間" className="w-full">
+                        <button
+                          type="button"
+                          className="w-full rounded-sm text-left text-[10px] font-medium leading-tight text-foreground underline decoration-dotted underline-offset-2 hover:bg-background/80 sm:text-xs"
+                          aria-label={`${day.key} 修改時間，目前${timeLabel}`}
+                          onClick={() => openCustomForKeys([day.key])}
+                        >
+                          <span className="sm:hidden">{cellLabel.short}</span>
+                          <span className="hidden sm:inline">{cellLabel.clock}</span>
+                        </button>
+                      </HintTooltip>
                     ) : entry ? (
                       <span className="text-[10px] font-medium leading-tight text-foreground sm:text-xs">
-                        {label}
+                        <span className="sm:hidden">{cellLabel.short}</span>
+                        <span className="hidden sm:inline">{cellLabel.clock}</span>
                       </span>
                     ) : (
                       <span className="text-[10px] text-muted-foreground">未報</span>
                     )}
-                  </button>
+                  </div>
                 )
               })}
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
-            顯示整月日子；已填（全節或指定時間）以淡橙色標示。平日可剔選後批量「設為全節」或「輸入時間」。週末不可剔。
+            按日子報全節，再按該日取消。要改時間，請按格子上的時間。週末與假期不可報。
           </p>
 
           <div
@@ -524,8 +589,6 @@ export function TeacherHomeworkWorkbench({
               type="button"
               variant="outline"
               disabled={readOnly || persisting}
-              loading={persisting}
-              loadingText="儲存中…"
               onClick={() => void saveDraft()}
             >
               儲存草稿
@@ -542,14 +605,8 @@ export function TeacherHomeworkWorkbench({
                 撤回修改
               </Button>
             ) : (
-              <Button
-                type="button"
-                disabled={readOnly || persisting}
-                loading={persisting}
-                loadingText="儲存中…"
-                onClick={() => void submit()}
-              >
-                提交
+              <Button type="button" disabled={persisting} onClick={() => setConfirmOpen(true)}>
+                提交（{reportedCount} 日）
               </Button>
             )}
           </div>
@@ -665,9 +722,19 @@ export function TeacherHomeworkWorkbench({
 
       <BulkCustomTimeDialog
         open={customOpen}
-        count={selectedCount}
+        count={customKeys.length}
+        initialStart={customSeed?.start}
+        initialEnd={customSeed?.end}
         onOpenChange={setCustomOpen}
-        onSave={(start, end) => void applyToSelected({ kind: "custom", start, end })}
+        onSave={applyCustomTime}
+      />
+      <SubmitAvailConfirmDialog
+        open={confirmOpen}
+        monthLabel={monthLabel}
+        lines={reportedLines}
+        persisting={persisting}
+        onOpenChange={setConfirmOpen}
+        onConfirm={() => void confirmSubmit()}
       />
     </div>
   )

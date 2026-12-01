@@ -54,6 +54,8 @@ export const DEFAULT_CUSTOM_START = "15:30"
 export const DEFAULT_CUSTOM_END = HOMEWORK_SESSION_END
 export const HW_SESSION_START = "15:30"
 export const HW_SESSION_END = HOMEWORK_SESSION_END
+/** 上節結束、下節開始。 */
+export const HW_HALF_SPLIT = "17:00"
 
 export type HomeworkStudentRow = {
   id: string
@@ -123,9 +125,6 @@ export type HomeworkDutyDay = {
 }
 
 export type HomeworkHoliday = { date: string; label: string }
-
-export const SUBMIT_DEADLINE_NOTE =
-  "請於該月最後一日起倒數第 3 日前提交（例：31→29、30→28）。過期仍可補交。編更發布後仍可提交或修改，以便補上空缺後再出下一版。按月份與日期填寫，不區分中學部與小學部。剔選日子後批量設全節或自訂時間；不報的日子不剔即可。"
 
 export const HW_ROSTER_FLOW_NOTE =
   "老師提交可當值日子與時段。行政可先發布第一版；發布後老師仍可補交，再出下一版。"
@@ -217,6 +216,108 @@ export function formatAvailLabel(entry: AvailEntry | null): string {
   if (!entry) return "—"
   if (entry.kind === "full") return "全節"
   return `${entry.start}–${entry.end}`
+}
+
+export function morningAvailEntry(): AvailEntry {
+  return { kind: "custom", start: HW_SESSION_START, end: HW_HALF_SPLIT }
+}
+
+export function afternoonAvailEntry(): AvailEntry {
+  return { kind: "custom", start: HW_HALF_SPLIT, end: HW_SESSION_END }
+}
+
+/** 格子上的鐘面，例如 15:30–20:00。 */
+export function formatAvailClock(entry: AvailEntry | null): string {
+  if (!entry) return "—"
+  const window = availWindow(entry)
+  return `${window.start}–${window.end}`
+}
+
+/** 確認窗：全節／上節／下節加上鐘面；其餘只顯示鐘面。 */
+export function formatAvailConfirmLabel(entry: AvailEntry | null): string {
+  if (!entry) return "—"
+  const clock = formatAvailClock(entry)
+  if (entry.kind === "full") return `全節 ${clock}`
+  if (entry.kind === "custom" && entry.start === HW_SESSION_START && entry.end === HW_HALF_SPLIT) {
+    return `上節 ${clock}`
+  }
+  if (entry.kind === "custom" && entry.start === HW_HALF_SPLIT && entry.end === HW_SESSION_END) {
+    return `下節 ${clock}`
+  }
+  return clock
+}
+
+/** 窄月曆格用簡稱；寬螢幕用鐘面。 */
+export function formatAvailCellLabel(entry: AvailEntry | null): { short: string; clock: string } {
+  if (!entry) return { short: "未報", clock: "" }
+  const clock = formatAvailClock(entry)
+  if (entry.kind === "full") return { short: "全節", clock }
+  if (entry.kind === "custom" && entry.start === HW_SESSION_START && entry.end === HW_HALF_SPLIT) {
+    return { short: "上節", clock }
+  }
+  if (entry.kind === "custom" && entry.start === HW_HALF_SPLIT && entry.end === HW_SESSION_END) {
+    return { short: "下節", clock }
+  }
+  return { short: clock, clock }
+}
+
+export function setTeacherAvailRow(
+  avail: AllTeacherAvailability,
+  teacherId: string,
+  row: Record<string, AvailEntry>
+): AllTeacherAvailability {
+  return { ...avail, [teacherId]: { ...row } }
+}
+
+export function patchTeacherAvail(
+  avail: AllTeacherAvailability,
+  teacherId: string,
+  updates: Readonly<Record<string, AvailEntry | null>>
+): AllTeacherAvailability {
+  const nextRow = { ...(avail[teacherId] ?? {}) }
+  for (const [key, entry] of Object.entries(updates)) {
+    if (entry == null) delete nextRow[key]
+    else nextRow[key] = entry
+  }
+  return setTeacherAvailRow(avail, teacherId, nextRow)
+}
+
+export function countReportedAvailDays(
+  avail: AllTeacherAvailability,
+  teacherId: string,
+  dayKeys: readonly string[]
+): number {
+  let count = 0
+  for (const key of dayKeys) {
+    if (getAvailEntry(avail, teacherId, key)) count += 1
+  }
+  return count
+}
+
+export type ReportedAvailLine = {
+  key: string
+  day: number
+  weekdayChar: string
+  label: string
+}
+
+export function listReportedAvailLines(
+  avail: AllTeacherAvailability,
+  teacherId: string,
+  days: readonly RosterDay[]
+): ReportedAvailLine[] {
+  const lines: ReportedAvailLine[] = []
+  for (const day of days) {
+    const entry = getAvailEntry(avail, teacherId, day.key)
+    if (!entry) continue
+    lines.push({
+      key: day.key,
+      day: day.day,
+      weekdayChar: day.weekdayChar,
+      label: formatAvailConfirmLabel(entry),
+    })
+  }
+  return lines
 }
 
 export function isAvailActive(entry: AvailEntry | null): boolean {

@@ -18,6 +18,7 @@ import {
   formatAvailLabel,
   isAvailActive,
   type AvailEntry,
+  type ReportedAvailLine,
 } from "@/lib/homeworkTutoringUi"
 
 type AvailKind = "clear" | "full" | "custom"
@@ -69,26 +70,103 @@ export function AvailCellButton({
   )
 }
 
-/** 批量自訂時間（剔選日子後） */
+/** 提交前核對已報日子與時間。沒有時段時只可返回。 */
+export function SubmitAvailConfirmDialog({
+  open,
+  monthLabel,
+  lines,
+  persisting,
+  onOpenChange,
+  onConfirm,
+}: {
+  open: boolean
+  monthLabel: string
+  lines: readonly ReportedAvailLine[]
+  persisting: boolean
+  onOpenChange: (open: boolean) => void
+  onConfirm: () => void
+}) {
+  const count = lines.length
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (persisting) return
+        onOpenChange(next)
+      }}
+    >
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {monthLabel} · 共 {count} 日
+          </DialogTitle>
+        </DialogHeader>
+        <p className="text-sm text-muted-foreground">
+          {count === 0
+            ? "本月尚未有可當值日子，未能提交。請返回月曆，按平日報更後再提交。"
+            : "以下為你所提交的可當值日子與時間，請核對後按「提交」。"}
+        </p>
+        {count === 0 ? null : (
+          <ul className="max-h-[50dvh] space-y-0 overflow-y-auto">
+            {lines.map((line) => (
+              <li
+                key={line.key}
+                className="flex items-baseline justify-between gap-3 border-b border-border/60 py-2 text-sm last:border-b-0"
+              >
+                <span className="tabular-nums">
+                  {line.day}日（星期{line.weekdayChar}）
+                </span>
+                <span className="font-medium tabular-nums">{line.label}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-row justify-end gap-2">
+          <Button type="button" variant="outline" disabled={persisting} onClick={() => onOpenChange(false)}>
+            返回
+          </Button>
+          {count > 0 ? (
+            <Button
+              type="button"
+              disabled={persisting}
+              loading={persisting}
+              loadingText="提交中…"
+              onClick={onConfirm}
+            >
+              提交
+            </Button>
+          ) : null}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** 批量自訂時間（點選日子後） */
 export function BulkCustomTimeDialog({
   open,
   count,
+  initialStart,
+  initialEnd,
   onOpenChange,
   onSave,
 }: {
   open: boolean
   count: number
+  initialStart?: string
+  initialEnd?: string
   onOpenChange: (open: boolean) => void
   onSave: (start: string, end: string) => void
 }) {
-  const [start, setStart] = useState(DEFAULT_CUSTOM_START)
-  const [end, setEnd] = useState(DEFAULT_CUSTOM_END)
+  const [start, setStart] = useState(initialStart || DEFAULT_CUSTOM_START)
+  const [end, setEnd] = useState(initialEnd || DEFAULT_CUSTOM_END)
 
   useEffect(() => {
     if (!open) return
-    setStart(DEFAULT_CUSTOM_START)
-    setEnd(DEFAULT_CUSTOM_END)
-  }, [open])
+    setStart(initialStart || DEFAULT_CUSTOM_START)
+    setEnd(initialEnd || DEFAULT_CUSTOM_END)
+  }, [open, initialStart, initialEnd])
 
   const invalid = start >= end
 
@@ -133,7 +211,7 @@ export function BulkCustomTimeDialog({
               onOpenChange(false)
             }}
           >
-            套用至已剔日子
+            {count <= 1 ? "套用" : "套用至已點選日子"}
           </Button>
         </DialogFooter>
       </DialogContent>
