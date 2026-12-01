@@ -303,6 +303,7 @@ export function HomeworkTutoringApp({ teacherNavVisible }: { teacherNavVisible: 
   sheetMonthRef.current = sheetMonth
   const availRef = useRef(avail)
   availRef.current = avail
+  const availPersistChainRef = useRef(Promise.resolve())
   const submitStatusRef = useRef(submitStatus)
   submitStatusRef.current = submitStatus
   const savedAvailKeyRef = useRef(
@@ -780,32 +781,34 @@ export function HomeworkTutoringApp({ teacherNavVisible }: { teacherNavVisible: 
 
   const persistTeacherAvailNow = useCallback(
     async (teacherId: string, status: "草稿" | "已提交") => {
-      try {
-        await persistTeacherAvail(teacherId, status, availRef.current)
-        setSubmitStatus((prev) => {
-          const next = { ...prev, [teacherId]: status }
-          submitStatusRef.current = next
-          patchHomeworkTutoringDataCache((c) => ({
-            ...c,
-            avail: availRef.current,
-            submitStatus: next,
-          }))
-          return next
-        })
-      } catch (e) {
-        reportUserFacingError(e, { source: "HomeworkTutoringApp.persistTeacherAvail" })
-        throw e
-      }
+      const run = availPersistChainRef.current.catch(() => {}).then(async () => {
+        try {
+          await persistTeacherAvail(teacherId, status, availRef.current)
+          setSubmitStatus((prev) => {
+            const next = { ...prev, [teacherId]: status }
+            submitStatusRef.current = next
+            patchHomeworkTutoringDataCache((c) => ({
+              ...c,
+              avail: availRef.current,
+              submitStatus: next,
+            }))
+            return next
+          })
+        } catch (e) {
+          reportUserFacingError(e, { source: "HomeworkTutoringApp.persistTeacherAvail" })
+          throw e
+        }
+      })
+      availPersistChainRef.current = run
+      return run
     },
     [persistTeacherAvail]
   )
 
   const setAvailKeepingRef: typeof setAvail = useCallback((action) => {
-    setAvail((prev) => {
-      const next = typeof action === "function" ? action(prev) : action
-      availRef.current = next
-      return next
-    })
+    const next = typeof action === "function" ? action(availRef.current) : action
+    availRef.current = next
+    setAvail(next)
   }, [])
 
   const persistMonthRosterStatus = useCallback(
