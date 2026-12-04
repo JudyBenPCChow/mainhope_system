@@ -19,6 +19,7 @@ import {
 import { paidTrialObligesSchedule } from "@/lib/trialLessonObligation"
 import { supabase } from "@/lib/supabaseClient"
 import { addDaysYmd } from "@/lib/weekdayUtils"
+import { groupMakeupRowsByStudent } from "@/lib/rollCallMakeupSlots"
 import {
  PAST_PENDING_ROLLCALL_NUDGE_LOOKBACK_DAYS,
  countUniqueScheduledDates,
@@ -503,26 +504,23 @@ export async function fetchMakeupStudentsForSchedules(
   grade: string | null
   contactPhone: string | null
   messagingTarget?: PrimaryMessagingTarget | null
-  /** 所綁補堂排程（連堂時可能只綁其中一節） */
+  /** 所綁補堂排程（連堂時可能只綁其中一節；多節時為卡片上的第一節） */
   makeupScheduleId: string
+  /** 這張卡上該生實際綁定的全部節次 */
+  makeupScheduleIds: string[]
  }[]
 > {
  if (!supabase || scheduleIds.length === 0) return []
  if (rosterContext) {
-  const seen = new Set<string>()
-  return makeupsForSchedules(rosterContext, scheduleIds)
-   .filter((row) => {
-    if (!row.makeupScheduleId || seen.has(row.studentId)) return false
-    seen.add(row.studentId)
-    return true
-   })
-   .map((row) => ({
+  const rows = makeupsForSchedules(rosterContext, scheduleIds).flatMap((row) => {
+   if (!row.makeupScheduleId) return []
+   return [{
     studentId: row.studentId,
     fullName: row.fullName,
     englishName: row.englishName,
     grade: row.grade,
     contactPhone: row.contactPhone,
-    makeupScheduleId: row.makeupScheduleId!,
+    makeupScheduleId: row.makeupScheduleId,
     messagingTarget: row.contactPhone
      ? {
         person: "家長" as const,
@@ -532,7 +530,9 @@ export async function fetchMakeupStudentsForSchedules(
         wechatId: null,
        }
      : null,
-   }))
+   }]
+  })
+  return groupMakeupRowsByStudent(rows, scheduleIds)
  }
  const { data, error } = await supabase
   .from("leave_makeup_records")
@@ -541,8 +541,7 @@ export async function fetchMakeupStudentsForSchedules(
   )
   .in("makeup_schedule_id", scheduleIds)
  if (error) throw error
- const seen = new Set<string>()
- const out: {
+ const rows: {
   studentId: string
   fullName: string
   englishName: string | null
@@ -556,10 +555,9 @@ export async function fetchMakeupStudentsForSchedules(
   const studentId = String(r.student_id)
   const makeupScheduleId =
    r.makeup_schedule_id != null ? String(r.makeup_schedule_id) : ""
-  if (!makeupScheduleId || seen.has(studentId)) continue
-  seen.add(studentId)
+  if (!makeupScheduleId) continue
   const st = r.students as Record<string, unknown> | null
-  out.push({
+  rows.push({
    studentId,
    fullName: st?.full_name != null ? String(st.full_name) : "—",
    englishName: st?.english_name != null ? String(st.english_name) : null,
@@ -569,7 +567,7 @@ export async function fetchMakeupStudentsForSchedules(
    messagingTarget: resolvePrimaryMessagingTargetFromDbRow(st),
   })
  }
- return out
+ return groupMakeupRowsByStudent(rows, scheduleIds)
 }
 
 export async function fetchMakeupStudentsForSchedule(
