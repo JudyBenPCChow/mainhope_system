@@ -23,6 +23,10 @@ import {
  type RollCallScheduleEntry,
 } from "@/lib/consecutiveLesson"
 import { isActualPresentStatus } from "@/lib/attendancePresence"
+import {
+ isSingleSlotMakeupOnCard,
+ writeScheduleIdsForRollCallRow,
+} from "@/lib/rollCallMakeupSlots"
 import { reportUserFacingError } from "@/lib/mgmtErrorReporting"
 import {
  isTeacherCommentNudgeInScope,
@@ -63,8 +67,10 @@ import type { ScheduleManageRow } from "@/services/scheduleQueries"
 
 type DisplayStudent = RollCallStudentRow & {
  source: "enrollment" | "trial" | "makeup"
- /** 補堂所綁 schedule id（連堂可能只綁一節） */
+ /** 補堂所綁 schedule id（連堂多節時為卡片上的第一節） */
  makeupScheduleId?: string | null
+ /** 這張連堂卡上實際綁定的節次；只綁一節時長度為 1 */
+ makeupScheduleIds?: string[]
  makeupSlotLabel?: string | null
  reminderStartTime?: string | null
  reminderEndTime?: string | null
@@ -219,11 +225,16 @@ export function RollCallClassPanel({
      fetchTrialCommentFieldsForSchedules(scheduleIds),
     ])
 
+    const enrolledIdSet = new Set(roster.map((row) => row.studentId))
     const completeWhenHas = new Map<string, string[]>()
     for (const m of makeups) {
-     if (scheduleIds.includes(m.makeupScheduleId)) {
-      completeWhenHas.set(m.studentId, [m.makeupScheduleId])
-     }
+     if (enrolledIdSet.has(m.studentId)) continue
+     const bound = writeScheduleIdsForRollCallRow({
+      source: "makeup",
+      cardScheduleIds: scheduleIds,
+      makeupScheduleIds: m.makeupScheduleIds,
+     })
+     if (bound.length > 0) completeWhenHas.set(m.studentId, bound)
     }
     const existing = await fetchExistingAttendanceMap(classId, lessonDate, scheduleIds, {
      completeWhenHas,
@@ -261,12 +272,9 @@ export function RollCallClassPanel({
     for (const m of makeups) {
      if (onSheetIds.has(m.studentId)) continue
      onSheetIds.add(m.studentId)
-     const slot = rollCallSlotDetailForSchedule(entry, m.makeupScheduleId)
-     const onlyOneSlot =
-      entry.isConsecutive &&
-      m.makeupScheduleId &&
-      scheduleIds.includes(m.makeupScheduleId) &&
-      scheduleIds.length > 1
+     const boundIds = m.makeupScheduleIds.length > 0 ? m.makeupScheduleIds : [m.makeupScheduleId]
+     const onlyOneSlot = entry.isConsecutive && isSingleSlotMakeupOnCard(scheduleIds, boundIds)
+     const slot = rollCallSlotDetailForSchedule(entry, boundIds[0] ?? m.makeupScheduleId)
      display.push({
       enrollmentId: `makeup-${m.studentId}`,
       studentId: m.studentId,
@@ -280,7 +288,8 @@ export function RollCallClassPanel({
       contactPhone: m.contactPhone,
       messagingTarget: m.messagingTarget,
       isSingleSession: false,
-      makeupScheduleId: m.makeupScheduleId,
+      makeupScheduleId: boundIds[0] ?? m.makeupScheduleId,
+      makeupScheduleIds: boundIds,
       makeupSlotLabel: onlyOneSlot
        ? formatConsecutiveSlotOnlyLabel(slot?.consecutive_slot_index)
        : null,
@@ -510,12 +519,11 @@ export function RollCallClassPanel({
    let singleSlotMakeupCount = 0
    for (const row of toSave) {
     const st = statusMap.get(row.studentId) ?? ""
-    const writeIds =
-     row.source === "makeup" &&
-     row.makeupScheduleId &&
-     scheduleIds.includes(row.makeupScheduleId)
-      ? [row.makeupScheduleId]
-      : scheduleIds
+    const writeIds = writeScheduleIdsForRollCallRow({
+     source: row.source,
+     cardScheduleIds: scheduleIds,
+     makeupScheduleIds: row.makeupScheduleIds ?? (row.makeupScheduleId ? [row.makeupScheduleId] : []),
+    })
     if (writeIds.length === 1 && scheduleIds.length > 1) singleSlotMakeupCount += 1
     try {
      await saveAttendanceStatusForStudentScheduleScope({
