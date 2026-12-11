@@ -175,6 +175,7 @@ import {
  parseClassDetailTab,
  type ClassDetailTabId,
 } from "@/lib/classDetailTabs"
+import { partitionClassRoster } from "@/lib/classRosterPartition"
 import { replaceTabSearchParam } from "@/lib/detailTabSearch"
 import { localYmd } from "@/services/scheduleQueries"
 
@@ -381,12 +382,17 @@ export function ClassDetailView() {
  const classYearLocked = false
  const isPrivateClass = cls?.class_kind === "private"
  const privateCapacity = cls?.capacity != null ? Math.max(0, cls.capacity) : null
+ /** 名單不顯示已退讀；已退讀可再次加入。休學／退選仍佔名額。 */
+ const { current: rosterStudents, former: formerStudents } = useMemo(
+  () => partitionClassRoster(students),
+  [students]
+ )
  const canAddPrivateStudent =
   Boolean(isPrivateClass) &&
   canManageClass &&
   !classYearLocked &&
   !isTeacherPortal &&
-  (privateCapacity == null || students.length < privateCapacity)
+  (privateCapacity == null || rosterStudents.length < privateCapacity)
  const isOwnTeacherClass = Boolean(
   teacherScopeId && cls?.teacher_id && cls.teacher_id === teacherScopeId
  )
@@ -622,7 +628,7 @@ export function ClassDetailView() {
   if (courseChanging) {
    const parts = [
     "更換課程模板後，班別編碼、科目與年級會一併更新。",
-    students.length > 0 ? `目前已有 ${students.length} 位就讀學生。` : null,
+    rosterStudents.length > 0 ? `目前已有 ${rosterStudents.length} 位就讀學生。` : null,
     schedules.length > 0 ? `目前已有 ${schedules.length} 筆排程。` : null,
     "這些紀錄不會自動清除。確定繼續？",
    ].filter(Boolean)
@@ -1283,8 +1289,6 @@ export function ClassDetailView() {
   )
  }
 
- /** 名單不顯示已退讀；已退讀可再次加入。休學／退選仍佔名額。 */
- const rosterStudents = students.filter((s) => s.status !== "已退讀")
  const addableStudents = (() => {
   const occupiedIds = new Set(rosterStudents.map((s) => s.studentId))
   return allStudents.filter((s) => !occupiedIds.has(s.id))
@@ -1295,7 +1299,7 @@ export function ClassDetailView() {
   setAddingStudentId(studentId)
   setAddStudentErr(null)
   try {
-   if (isPrivateClass && privateCapacity != null && students.length >= privateCapacity) {
+   if (isPrivateClass && privateCapacity != null && rosterStudents.length >= privateCapacity) {
     setAddStudentErr("此私人班別已達人數上限")
     return
    }
@@ -2373,7 +2377,7 @@ export function ClassDetailView() {
 
       <div className="grid grid-cols-3 gap-2 md:gap-3">
        <div className="rounded-xl border border-info bg-info p-2.5 text-center text-info-foreground shadow-sm md:p-4">
-        <div className="text-xl font-bold tabular-nums md:text-3xl">{students.length}</div>
+        <div className="text-xl font-bold tabular-nums md:text-3xl">{rosterStudents.length}</div>
         <div className="text-[11px] font-medium opacity-90 md:text-xs">就讀學生</div>
        </div>
        <div className="rounded-xl border border-info bg-info p-2.5 text-center text-info-foreground shadow-sm md:p-4">
@@ -2645,6 +2649,47 @@ export function ClassDetailView() {
        ))}
        </StaggerList>
       )}
+      <section className="space-y-3 border-t border-border pt-4">
+       <h2 className="text-sm font-semibold text-foreground">
+        曾報讀學生名單（{formerStudents.length}）
+       </h2>
+       {formerStudents.length === 0 ? (
+        <p className="text-sm text-muted-foreground">尚無曾報讀學生。</p>
+       ) : (
+        <StaggerList as="div" className="space-y-3">
+         {formerStudents.map((s) => (
+          <StaggerItem
+           key={s.enrollmentId}
+           as="div"
+           className={cn(
+            "flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 shadow-sm",
+            preview?.kind === "student" && preview.id === s.studentId && "bg-info/15"
+           )}
+          >
+           <button
+            type="button"
+            onClick={() => openStudent(s.studentId)}
+            className="min-w-0 flex-1 text-left transition-all hover:opacity-90 active:scale-[0.99]"
+           >
+            <div className="text-lg font-semibold text-primary">{s.fullName}</div>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+             <span>
+              {s.grade ?? "—"} · {s.school ?? "—"} · 報讀：{s.enrollDate ?? "—"}
+              {s.withdrawEffectiveDate ? ` · 退讀：${s.withdrawEffectiveDate}` : ""}
+             </span>
+             {s.enrollmentFormLabel ? (
+              <Tag tone={statusToTagTone(s.enrollmentFormLabel)} size="sm">
+               {s.enrollmentFormLabel}
+              </Tag>
+             ) : null}
+            </div>
+           </button>
+           <Tag tone={statusToTagTone(s.status)} size="sm">{s.status}</Tag>
+          </StaggerItem>
+         ))}
+        </StaggerList>
+       )}
+      </section>
      </div>
     ) : null}
 
