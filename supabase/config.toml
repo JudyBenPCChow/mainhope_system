@@ -36,3 +36,11 @@ verify_jwt = false
 # 每月 1 日新報讀整體報告：排程呼叫後轉觸發 GitHub Actions 產生附件。
 [functions.monthly-new-enrollment-report]
 verify_jwt = false
+
+# 逢星期五 14:13 週末課室日視圖：排程呼叫後轉觸發 GitHub Actions 產生附件。
+[functions.weekend-classroom-day-view]
+verify_jwt = false
+
+# 功輔當值儲存後即時通知。由已登入的行政呼叫，函式內再核對角色。
+[functions.homework-duty-change-notify]
+verify_jwt = true

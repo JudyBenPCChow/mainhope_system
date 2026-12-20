@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useAppBanner } from "@/lib/appBanner"
 import { formatUnknownError } from "@/lib/formatUnknownError"
+import type { HomeworkDutyNoticeResult } from "@/lib/homeworkDutyChangeNotice"
 import {
   HOMEWORK_FEE_GRADES,
   HOMEWORK_FEE_PLANS,
@@ -103,7 +104,7 @@ export function AdminHomeworkWorkbench({
   defaultRoomA?: string
   companion?: HomeworkCompanionRoster | null
   onCompanionDutyDaysChange?: Dispatch<SetStateAction<HomeworkDutyDay[]>>
-  onPublishCompanion?: (yearMonth: string, monthDays: HomeworkDutyDay[]) => Promise<void>
+  onPublishCompanion?: (yearMonth: string, monthDays: HomeworkDutyDay[]) => Promise<HomeworkDutyNoticeResult>
   dirtyRosterDivisions?: readonly HomeworkDivision[]
   onDirtyRosterDivisionsChange?: (next: HomeworkDivision[]) => void
   students: HomeworkStudentRow[]
@@ -121,7 +122,7 @@ export function AdminHomeworkWorkbench({
   holidays?: HomeworkHoliday[]
   sheetMonth?: string
   onSheetMonthChange?: (yearMonth: string) => void
-  onPublishRoster?: (yearMonth: string, monthDays: HomeworkDutyDay[]) => Promise<void>
+  onPublishRoster?: (yearMonth: string, monthDays: HomeworkDutyDay[]) => Promise<HomeworkDutyNoticeResult>
   academicYearLabel?: string
   canDeleteDayLogs?: boolean
   preferredTeacherId?: string | null

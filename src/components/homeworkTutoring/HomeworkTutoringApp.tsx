@@ -768,13 +768,14 @@ export function HomeworkTutoringApp({ teacherNavVisible }: { teacherNavVisible: 
       const cls = hwClasses.find((c) => c.division === other.division)
       if (!cls) throw new Error("尚未建立該學部功課輔導班")
       await persistDraftAvailSnapshot(availRef.current, submitStatusRef.current, yearMonth)
-      await publishHomeworkRosterMonth({
+      const published = await publishHomeworkRosterMonth({
         classId: cls.id,
         academicYearId: cls.academicYearId,
         yearMonth,
         dutyDays: toPublishDutyDays(monthDays),
       })
       await loadCompanion(hwClasses, active, yearMonth)
+      return published.notice
     },
     [hwClass, hwClasses, loadCompanion, persistDraftAvailSnapshot]
   )
@@ -839,7 +840,7 @@ export function HomeworkTutoringApp({ teacherNavVisible }: { teacherNavVisible: 
     async (yearMonth: string, monthDays: HomeworkDutyDay[]) => {
       if (!hwClass) throw new Error("尚未建立功課輔導班")
       await persistDraftAvailSnapshot(availRef.current, submitStatusRef.current, yearMonth)
-      await publishHomeworkRosterMonth({
+      const published = await publishHomeworkRosterMonth({
         classId: hwClass.id,
         academicYearId: hwClass.academicYearId,
         yearMonth,
@@ -852,6 +853,7 @@ export function HomeworkTutoringApp({ teacherNavVisible }: { teacherNavVisible: 
         ),
       ]
       await Promise.all(extras.map((m) => loadDutyViewMonth(hwClass, m)))
+      return published.notice
     },
     [hwClass, hwTeachers, loadMonthData, loadDutyViewMonth, persistDraftAvailSnapshot]
   )

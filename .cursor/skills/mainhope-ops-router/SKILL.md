@@ -30,6 +30,7 @@ description: >-
 | 追收學費、未交學費名單、寄 Sophie | `tuition-chase-pdf-mail` |
 | 整月新報讀、新報讀整體報告、十一月新報讀 | `monthly-new-enrollment-report` |
 | 功輔月曆、當值表 PDF、某人某月當值 | `homework-duty-month-pdf`（點名老師則純文字，不出 PDF） |
+| 週末日視圖、星期五日視圖已否寄出 | `weekend-classroom-day-view`（只讀狀態或人手重出；排程已自動寄） |
 | 空課室、可開新班、兩位老師撞堂 | `room-availability` |
 | 所有班別 PDF、班別時間老師學生、重出班別名單 | `class-roster-pdf` |
 | 執行功輔當值通知、寄當值更新 | `homework-duty-change-notify` |

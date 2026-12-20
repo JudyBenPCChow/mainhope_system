@@ -8,7 +8,11 @@ description: >-
 
 # 功輔當值改動通知（電郵）
 
-當用戶**明講要執行／寄出**時，向本月當值有調整的老師各寄一封。文案用繁體中文書面語；術語跟 `.cursor/rules/terminology.mdc`。
+行政在功輔當值按儲存或發布、而且相對儲存前有老師或時段變動時，系統**已經即時寄出**。每人一封給該老師，副本 Sophie Yu（`526956762@qq.com`）、Mark Yu、Christine Fan。老師沒有通訊電郵時，該封只寄這三個地址。只改課室不寄。
+
+對話裡不要再寄，除非使用者明講自動通知失敗、要補寄。補寄時先說明可能與剛才的自動信重複。
+
+文案用繁體中文書面語；術語跟 `.cursor/rules/terminology.mdc`。
 
 無 MCP `execute_sql`／`supabase db query --linked`：**停、通知**。見 `no-forced-output-without-access.mdc`。金鑰未就緒：**停**。見 `agent-mail.mdc`。不要用舊對話名單充當今日編更。
 
@@ -53,15 +57,16 @@ description: >-
 3. **載入基準**，按老師 diff（鍵：`teacher_id`；比對 `duty_date`＋`division`＋`start`＋`end`）。
 4. **只處理涉及老師**。每人組**該月完整現況表**（含無改動日子），在有變動的行加標記；已取消但仍要交代的日子用 `*取消` 行補上。
 5. **已完成**：香港今日之前的當值日，或當日且 `session_end` 已過 → 行末加`（已完成）`（標記放在學部之後、`*` 註之前）。
-6. **收件**：正式寄 `teachers_private.notification_email`；無則跳過並在行政摘要註明。測試／模擬：只寄用戶指定信箱，不要寄老師本人。每封固定 **CC**（不是 BCC）：`cfan@mainhope.edu.hk`、`markyu@mainhope.edu.hk`。
+6. **收件**：正式寄 `teachers_private.notification_email`；無則該封只寄行政三址，不要跳過。測試／模擬：只寄用戶指定信箱，不要寄老師本人。每封固定 **CC**（不是 BCC）：`526956762@qq.com`（Sophie Yu）、`markyu@mainhope.edu.hk`、`cfan@mainhope.edu.hk`。老師沒有通訊電郵時，這三址改為 To，不要再 CC。
 7. **寄信**：優先 MCP `mainhope-mail` `send_email`；MCP 不可用則：
 
 ```bash
 node scripts/mcp/resend-mail-server.mjs --status
 node scripts/mcp/resend-mail-server.mjs --send \
   --to "<notification_email>" \
-  --cc "cfan@mainhope.edu.hk" \
+  --cc "526956762@qq.com" \
   --cc "markyu@mainhope.edu.hk" \
+  --cc "cfan@mainhope.edu.hk" \
   --subject "<主旨>" \
   --text "<正文>"
 ```
@@ -116,7 +121,7 @@ Ms. Rain Kwok,
 
 ## 行政摘要（對話回覆）
 
-列出：月份、基準來源、涉及老師數、每人變動摘要（新增／修改／取消幾項）、已寄信箱（可遮掩中段）、CC 兩址、跳過（無 `notification_email`）。不要把全文再貼一大輪，除非用戶要預覽。
+列出：月份、基準來源、涉及老師數、每人變動摘要（新增／修改／取消幾項）、已寄信箱（可遮掩中段）、CC 三址（Sophie、Mark、Christine）。沒有通訊電郵的老師改為只寄這三址。不要把全文再貼一大輪，除非用戶要預覽。
 
 ## 勿做
 

@@ -24,6 +24,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAppBanner } from "@/lib/appBanner"
 import { useAppConfirm } from "@/lib/appConfirm"
 import { formatUnknownError } from "@/lib/formatUnknownError"
+import type { HomeworkDutyNoticeResult } from "@/lib/homeworkDutyChangeNotice"
 import { reportUserFacingError } from "@/lib/mgmtErrorReporting"
 import { statusToTagTone } from "@/lib/statusTag"
 
@@ -205,12 +206,12 @@ export function RosterMonthSheet({
   companion?: HomeworkCompanionRoster | null
   onCompanionDutyDaysChange?: Dispatch<SetStateAction<HomeworkDutyDay[]>>
   /** 儲存另一學部本月編更（寫入該學部課室佔用） */
-  onPublishCompanion?: (yearMonth: string, monthDays: HomeworkDutyDay[]) => Promise<void>
+  onPublishCompanion?: (yearMonth: string, monthDays: HomeworkDutyDay[]) => Promise<HomeworkDutyNoticeResult>
   /** 未儲存學部；放在外層，離開月工作表再返回仍看得到 */
   dirtyDivisions?: readonly HomeworkDivision[]
   onDirtyDivisionsChange?: (next: HomeworkDivision[]) => void
   /** 確定編更／已編更後改派：持久化＋寫 schedules 佔室 */
-  onPublish?: (yearMonth: string, monthDays: HomeworkDutyDay[]) => Promise<void>
+  onPublish?: (yearMonth: string, monthDays: HomeworkDutyDay[]) => Promise<HomeworkDutyNoticeResult>
 }) {
   const { pushBanner } = useAppBanner()
   const { confirmDialog } = useAppConfirm()
@@ -346,14 +347,14 @@ export function RosterMonthSheet({
       side.published
         ? {
             title: `儲存${side.label}當值變更？`,
-            description: `${side.label} ${monthLabel} 將更新當值老師，並重寫課室佔用（15:15 起）。`,
+            description: `${side.label} ${monthLabel} 將更新當值老師，並重寫課室佔用（15:15 起）。若老師或時段有變，儲存後即時電郵相關老師，以及 Sophie Yu、Mark Yu、Christine Fan。`,
             confirmText: "儲存變更",
             cancelText: "取消",
             tone: "warning",
           }
         : {
             title: `確定${side.label}本月編更？`,
-            description: `${side.label} ${monthLabel} 儲存後即確定編更，並寫入課室佔用（15:15 起）。未派人的日子會顯示暫時空缺。`,
+            description: `${side.label} ${monthLabel} 儲存後即確定編更，並寫入課室佔用（15:15 起）。未派人的日子會顯示暫時空缺。若老師或時段有變，儲存後即時電郵相關老師，以及 Sophie Yu、Mark Yu、Christine Fan。`,
             confirmText: "確定編更",
             cancelText: "取消",
             tone: "warning",
@@ -367,16 +368,24 @@ export function RosterMonthSheet({
       if (!publishFn || !side.onDutyDaysChange) {
         throw new Error("無法儲存編更：未接上寫入。請重新整理頁面後再試。")
       }
-      await publishFn(yearMonth, side.monthDays)
+      const notice = await publishFn(yearMonth, side.monthDays)
       side.onDutyDaysChange((prev) => replaceMonthDutyDays(prev, yearMonth, side.monthDays))
       if (side.ownsMonthStatus) await onMonthStatusChange(yearMonth, "已編更")
       clearDirty(side.division)
+      const saved = side.published
+        ? `${side.label} ${monthLabel} 當值已更新，課室佔用已寫入排程。`
+        : `${side.label} ${monthLabel} 編更已確定，課室佔用已寫入排程。`
+      const mailed = notice.sent > 0
+        ? `已寄出 ${notice.sent} 封當值更新給相關老師，Sophie Yu、Mark Yu、Christine Fan 一併收到。${
+          notice.missingEmail > 0
+            ? `其中 ${notice.missingEmail} 位沒有通訊電郵，該封只寄給上述三人。`
+            : ""
+        }`
+        : ""
       pushBanner({
-        title: "已儲存",
-        tone: "success",
-        message: side.published
-          ? `${side.label} ${monthLabel} 當值已更新，課室佔用已寫入排程。`
-          : `${side.label} ${monthLabel} 編更已確定，課室佔用已寫入排程。`,
+        title: notice.error ? "已儲存，通知未完成" : "已儲存",
+        tone: notice.error ? "warning" : "success",
+        message: notice.error ? `${saved}當值通知未能寄出：${notice.error}` : `${saved}${mailed}`,
       })
     } catch (err) {
       const message = formatUnknownError(err)
