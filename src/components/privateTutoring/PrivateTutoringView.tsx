@@ -561,7 +561,7 @@ export function PrivateTutoringView() {
   async (row: PrivateTutoringStudentRow) => {
    const ok = await confirmDialog({
     title: "確認退讀",
-    description: `確定將 ${row.fullName} 從「${row.classSubject}」退讀？\n今日起尚未取消的預約課堂亦會一併取消。`,
+    description: `確定將 ${row.fullName} 從「${row.classSubject}」退讀？\n這筆報讀自今日起結束。今日或之後、尚未取消的課堂會取消。\n已點名的出席不會在這一步刪除；若這班有出席，下一步會再確認是否保留。`,
     confirmText: "確認退讀",
     tone: "destructive",
    })

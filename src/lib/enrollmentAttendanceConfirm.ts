@@ -1,10 +1,23 @@
 import type { ConfirmResult } from "@/lib/appConfirm"
+import { isBillableAttendanceStatus } from "@/lib/attendanceBilling"
 import {
- formatAttendanceHitsDescription,
  hitsHaveBillable,
  type AttendanceLifecycleHit,
 } from "@/services/attendanceLifecycleQueries"
 import type { EnrollmentAttendanceChangeOptions } from "@/services/studentQueries"
+
+/** 退讀第二步：列出已有出席，並寫明預設保留。 */
+export function formatWithdrawAttendanceKeepDescription(hits: AttendanceLifecycleHit[]): string {
+ const lines = hits.map((h) => {
+  const bill = isBillableAttendanceStatus(h.status) ? "計入已扣堂數" : "不計入已扣堂數"
+  return `・${h.attendanceDate} · ${h.status}（${bill}）`
+ })
+ return [
+  "這班已有點名。退讀預設保留這些出席，已扣堂數維持不變。",
+  lines.join("\n"),
+  "只有點名打錯時才刪除。刪除後已扣堂數會減少，已繳堂數不會自動退回。",
+ ].join("\n\n")
+}
 
 type ConfirmFn = (opts: {
  title: string
@@ -36,13 +49,12 @@ export async function resolveEnrollmentAttendanceOptions(
 
  const billable = hitsHaveBillable(hits)
  const surname = studentName.trim().slice(0, 1)
- const desc = formatAttendanceHitsDescription(hits)
 
  const result = await confirmDialog({
-  title: "退讀：此生在本班已有出席",
-  description: `${desc}\n\n退讀預設保留歷史出席（已扣堂數仍計）。僅在誤點名時才選刪除。`,
+  title: "退讀時保留已有出席",
+  description: formatWithdrawAttendanceKeepDescription(hits),
   confirmText: "保留出席並退讀",
-  alternateText: billable ? "⚠️ 一併刪除計費出席" : "一併刪除出席",
+  alternateText: billable ? "點名打錯，刪除出席後退讀" : "刪除出席後退讀",
   cancelText: "取消退讀",
   tone: "warning",
   alternateTone: "destructive",
@@ -51,8 +63,8 @@ export async function resolveEnrollmentAttendanceOptions(
  if (result === "alternate") {
   const second = await confirmDialog({
    title: "確認刪除出席後退讀？",
-   description: "將刪除本班出席列。確定？",
-   confirmText: billable ? "⚠️ 確認刪除計費出席" : "確認刪除出席",
+   description: "將刪除本班這些出席。已扣堂數會減少，已繳堂數不會退回。請確認點名是打錯的。",
+   confirmText: billable ? "確認刪除並減少已扣堂數" : "確認刪除出席",
    cancelText: "返回",
    tone: "destructive",
    ...(billable && surname
