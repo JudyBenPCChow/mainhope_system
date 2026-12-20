@@ -130,7 +130,7 @@ function formatLine(line: MarkedLine): string {
   else if (line.mark === "修改") {
     mark = ` *修改︰由${line.modifyFrom} 修改至 ${line.modifyTo}`
   }
-  return `${zhDate(line.dutyDate)} ${line.start}–${line.end}　${line.division}${done}${mark}`
+  return `${zhDate(line.dutyDate)} ${line.start}\u2013${line.end}\u3000${line.division}${done}${mark}`
 }
 
 function diffTeacher(

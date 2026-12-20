@@ -39,8 +39,8 @@ describe("buildHomeworkDutyChangeEmails", () => {
       "markyu@mainhope.edu.hk",
       "cfan@mainhope.edu.hk",
     ])
-    expect(emails[0].text).toContain("12月5日 15:30–20:00　中學部（已完成）")
-    expect(emails[0].text).toContain("12月22日 17:45–20:00　中學部 *修改︰由18:00-20:00 修改至 17:45-20:00")
+    expect(emails[0].text).toContain("12月5日 15:30\u201320:00\u3000中學部（已完成）")
+    expect(emails[0].text).toContain("12月22日 17:45\u201320:00\u3000中學部 *修改︰由18:00-20:00 修改至 17:45-20:00")
     expect(emails[0].text).not.toContain("*新增")
   })
 
@@ -70,6 +70,6 @@ describe("buildHomeworkDutyChangeEmails", () => {
       "cfan@mainhope.edu.hk",
     ])
     expect(emails[0].cc).toEqual([])
-    expect(emails[0].text).toContain("12月22日 15:30–20:00　中學部 *取消")
+    expect(emails[0].text).toContain("12月22日 15:30\u201320:00\u3000中學部 *取消")
   })
 })
