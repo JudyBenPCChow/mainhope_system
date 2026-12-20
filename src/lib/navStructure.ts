@@ -47,7 +47,7 @@ import {
  Wallet,
 } from "lucide-react"
 
-import { HW_DAY_LOGS_PATH, HW_PATH, isHomeworkTutoringPath } from "@/lib/homeworkTutoringNav"
+import { HW_PATH, isHomeworkTutoringPath } from "@/lib/homeworkTutoringNav"
 
 export type Role = "admin" | "manager" | "finance" | "teacher" | "alien"
 
@@ -155,6 +155,7 @@ export const NAV_STRUCTURE: NavEntryDef[] = [
    { path: "/Classes/New", label: "新增班別", roles: ["admin", "manager", "alien"], icon: Plus },
    { path: "/AdminOps", label: "班務助手", roles: ["admin"], icon: MessageSquare },
    { path: "/Classes", label: "我的班別", roles: ["teacher"], icon: BookOpen },
+   { path: "/TeacherTrialStudents", label: "試堂學生", roles: ["teacher"], icon: GraduationCap },
    { path: "/Teachers", label: "老師管理", roles: ["admin", "manager", "alien"], icon: UserRound },
    { path: "/TeacherAvailability", label: "老師檔期規劃", roles: ["admin", "manager", "alien"], icon: CalendarClock },
    { path: "/Courses", label: "課程管理", roles: ["alien"], icon: BookOpen },
@@ -168,7 +169,7 @@ export const NAV_STRUCTURE: NavEntryDef[] = [
   icon: ClipboardList,
   children: [
    { path: HW_PATH.overview, label: "概覽", roles: ["admin", "alien"], icon: LayoutDashboard },
-   { path: HW_PATH.dayLogs, label: "功課紀錄", roles: ["admin", "manager", "alien", "teacher"], icon: NotebookPen },
+   { path: HW_PATH.dayLogs, label: "功課紀錄", roles: ["manager", "alien"], icon: NotebookPen },
    { path: HW_PATH.students, label: "報讀學生", roles: ["admin", "alien"], icon: Users },
    { path: HW_PATH.fees, label: "月費", roles: ["admin", "alien"], icon: Wallet },
    { path: HW_PATH.roster, label: "當值編更", roles: ["admin", "alien"], icon: ClipboardList },
@@ -223,12 +224,6 @@ export const NAV_STRUCTURE: NavEntryDef[] = [
    },
    { path: "/PaymentDiscounts", label: "優惠折扣", roles: ["admin", "alien"], icon: Percent },
    { path: "/ReferralRebates", label: "推薦回贈", roles: ["alien"], icon: HandCoins },
-   {
-    path: "/Payroll",
-    label: "計糧",
-    roles: ["admin", "manager", "finance", "alien"],
-    icon: Wallet,
-   },
   ],
  },
  {
@@ -325,15 +320,15 @@ export function stripHomeworkTutoringNav(entries: NavEntryDef[]): NavEntryDef[] 
 }
 
 /**
- * 純功輔導師允許路徑：首頁／所有功能／收件匣／功課紀錄／功課輔導／個人資料／設定。
- * （唔含專科點名、班別、排程、時間表、私人課程、約房、出席紀錄等）
+ * 純功輔導師允許路徑：首頁／所有功能／收件匣／功課輔導／個人資料／設定。
+ * （不含專科點名、班別、排程、時間表、私人課程、約房、出席紀錄、功課紀錄）
  */
 const HOMEWORK_TUTOR_ONLY_PATH_PREFIXES = [
  "/Home",
  "/AllFeatures",
  "/Inbox",
  "/HomeworkTutoring",
- HW_DAY_LOGS_PATH,
+ "/TeacherTrialStudents",
  "/TeacherProfile",
  "/Settings",
 ] as const

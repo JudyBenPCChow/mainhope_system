@@ -14,14 +14,18 @@ type RequestBody = {
   paymentId?: unknown
   reason?: unknown
   password?: unknown
-  /** 開單超過 30 分鐘：第二確認人電郵（manager／alien，不可同操作者） */
+  /** 前台行政且開單超過 30 分鐘：第二確認人電郵（manager／alien，不可同操作者）。外星人不需要。 */
   secondConfirmerEmail?: unknown
   secondConfirmerPassword?: unknown
 }
 
 const VOID_SINGLE_OPERATOR_WINDOW_MS = 30 * 60 * 1000
 
-function voidRequiresSecondConfirmer(createdAt: string | null | undefined): boolean {
+function voidRequiresSecondConfirmer(
+  createdAt: string | null | undefined,
+  role: string,
+): boolean {
+  if (role === "alien") return false
   const raw = String(createdAt ?? "").trim()
   if (!raw) return true
   const t = Date.parse(raw)
@@ -267,12 +271,12 @@ Deno.serve(async (req) => {
 
   let secondConfirmerEmail: string | null = null
   let secondConfirmerName: string | null = null
-  if (voidRequiresSecondConfirmer(createdAt)) {
+  if (voidRequiresSecondConfirmer(createdAt, caller.userRole)) {
     if (!secondEmail || !secondPassword) {
       return jsonResponse(
         {
           error:
-            "此單開立已超過 30 分鐘，須由另一位管理層（manager）或外星人再輸入電郵與密碼確認。",
+            "此單開立已超過 30 分鐘。前台行政須由另一位管理層或外星人再輸入電郵與密碼確認；外星人可自行作廢。",
         },
         403
       )
@@ -318,27 +322,25 @@ Deno.serve(async (req) => {
   }
 
   const now = new Date().toISOString()
-  const { data: updated, error: updErr } = await admin
-    .from("payments")
-    .update({
-      status: VOID_STATUS,
-      voided_at: now,
-      voided_by_email: caller.email,
-      voided_by_name: actorName,
-      void_reason: reason.slice(0, 500),
-      void_second_confirmer_email: secondConfirmerEmail,
-      void_second_confirmer_name: secondConfirmerName,
-      updated_at: now,
-    })
-    .eq("id", paymentId)
-    .neq("status", VOID_STATUS)
-    .select("id")
-    .maybeSingle()
-  if (updErr) {
-    console.error("void-payment update", updErr.message)
+  // 觸發器拒絕直接改 status。須在同一交易設 app.payment_void_command。
+  const { data: applied, error: applyErr } = await admin.rpc("void_payment_apply", {
+    p_payment_id: paymentId,
+    p_reason: reason.slice(0, 500),
+    p_actor_email: caller.email,
+    p_actor_name: actorName,
+    p_second_email: secondConfirmerEmail,
+    p_second_name: secondConfirmerName,
+  })
+  if (applyErr) {
+    console.error("void-payment apply", applyErr.message)
     return jsonResponse({ error: "作廢失敗，請稍後再試。" }, 502)
   }
-  if (!updated) {
+  const appliedRow = (applied ?? null) as { ok?: boolean; alreadyVoided?: boolean } | null
+  if (!appliedRow?.ok) {
+    console.error("void-payment apply empty", applied)
+    return jsonResponse({ error: "作廢失敗，請稍後再試。" }, 502)
+  }
+  if (appliedRow.alreadyVoided) {
     return jsonResponse({
       ok: true,
       alreadyVoided: true,
@@ -348,14 +350,6 @@ Deno.serve(async (req) => {
       previousStatus: VOID_STATUS,
     })
   }
-
-  // 取消轉介 pending rebate
-  const { error: refErr } = await admin
-    .from("referral_records")
-    .update({ rebate_status: "cancelled" })
-    .eq("payment_id", paymentId)
-    .eq("rebate_status", "pending")
-  if (refErr) console.error("void-payment referral cancel", refErr.message)
 
   // 試堂解掛：作廢後唔再喺試堂列表顯示收據號
   const { error: trialUnlinkErr } = await admin

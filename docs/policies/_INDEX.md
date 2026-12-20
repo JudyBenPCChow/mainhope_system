@@ -36,7 +36,7 @@
 
 | 文件 | 主題 |
 | --- | --- |
-| [點名狀態與扣堂](attendance/ATTENDANCE_BILLING.md) | 已扣堂數、連堂補堂、追學費；`2627` 同一級專科小組共用已繳堂數餘額；點名紙不准手動加名；`26SM` 永遠舊路徑 |
+| [點名狀態與扣堂](attendance/ATTENDANCE_BILLING.md) | 已扣堂數、連堂補堂、追學費；`2627` 同一級專科小組共用已繳堂數餘額；點名紙不准手動加名；`26SM` 永遠舊路徑；標流失不取消已上試堂 |
 
 ### 繳費
 
@@ -58,7 +58,7 @@
 
 | 文件 | 主題 |
 | --- | --- |
-| [計糧指南](staffing/PAYROLL_GUIDE.md) | 財務／管理層：計法、強積金、出糧、功輔時薪／Christine 功輔佣金；Natalie 一對一 $350／節（docx → `generated/payroll/`） |
+| [計糧指南](staffing/PAYROLL_GUIDE.md) | 管理層：計法、強積金、出糧（2026-11 起對話出工資單，無計糧頁）、功輔時薪／Christine 功輔佣金；Natalie 一對一 $350／節；Katie Lee 2026年10月起改人頭計薪（docx → `generated/payroll/`） |
 
 ### 文案
 

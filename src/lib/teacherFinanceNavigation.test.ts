@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { BookOpen, ClipboardList, NotebookPen, Wallet } from "lucide-react"
+import { BookOpen, ClipboardList, NotebookPen } from "lucide-react"
 
 import { FINANCE_ALL_FEATURES_NAV, FINANCE_MAIN_NAV } from "@/lib/financeNavigation"
-import { HW_DAY_LOGS_PATH, HW_PATH } from "@/lib/homeworkTutoringNav"
+import { HW_PATH } from "@/lib/homeworkTutoringNav"
 import { filterAdminFeatureSections } from "@/lib/adminNavigation"
 import { buildFeatureSections } from "@/lib/navStructure"
 import { resolveRoleMainNav } from "@/lib/roleMainNav"
@@ -15,25 +15,24 @@ import {
 import { resolveMobilePageTitle } from "@/lib/mobileNav"
 
 describe("老師側欄 IA", () => {
- it("有功輔入口時功課紀錄為頂層，功輔群組只留報更與當值", () => {
-  expect(
-   resolveTeacherMainNav({
-    homeworkTutoringNavVisible: true,
-    homeworkTutorOnly: false,
-   }).map((entry) => entry.label)
-  ).toEqual([
+ it("有功輔入口時側欄不含功課紀錄，功輔群組只留報更與當值", () => {
+  const labels = resolveTeacherMainNav({
+   homeworkTutoringNavVisible: true,
+   homeworkTutorOnly: false,
+  }).map((entry) => entry.label)
+  expect(labels).toEqual([
    "首頁",
    "點名",
-   "功課紀錄",
    "時間表",
    "我的班別",
+   "試堂學生",
    "排程",
    "教學與資源",
    "功課輔導",
    "所有功能",
   ])
-  const dayLogs = TEACHER_MAIN_NAV.find((e) => e.kind === "leaf" && e.path === HW_DAY_LOGS_PATH)
-  expect(dayLogs?.kind === "leaf" ? dayLogs.label : null).toBe("功課紀錄")
+  expect(labels).not.toContain("功課紀錄")
+  expect(TEACHER_MAIN_NAV.some((e) => e.kind === "leaf" && e.label === "功課紀錄")).toBe(false)
  })
 
  it("無功輔入口時去掉功課輔導群組", () => {
@@ -42,16 +41,16 @@ describe("老師側欄 IA", () => {
     homeworkTutoringNavVisible: false,
     homeworkTutorOnly: false,
    }).map((entry) => entry.label)
-  ).toEqual(["首頁", "點名", "時間表", "我的班別", "排程", "教學與資源", "所有功能"])
+  ).toEqual(["首頁", "點名", "時間表", "我的班別", "試堂學生", "排程", "教學與資源", "所有功能"])
  })
 
- it("純功輔導師只保留 4 列", () => {
+ it("純功輔導師保留功輔入口與試堂學生", () => {
   expect(
    resolveTeacherMainNav({
     homeworkTutoringNavVisible: true,
     homeworkTutorOnly: true,
    }).map((entry) => entry.label)
-  ).toEqual(["首頁", "功課紀錄", "功輔報更", "我的當值", "所有功能"])
+  ).toEqual(["首頁", "功輔報更", "我的當值", "試堂學生", "所有功能"])
  })
 
  it("教學與資源／功輔群組次序正確", () => {
@@ -67,6 +66,9 @@ describe("老師側欄 IA", () => {
    "預約空房",
    "出席紀錄",
   ])
+  expect(TEACHER_MAIN_NAV.find((e) => e.kind === "leaf" && e.path === "/TeacherTrialStudents")?.label).toBe(
+   "試堂學生"
+  )
   expect(homework?.kind === "group" ? homework.children.map((c) => c.path) : []).toEqual([
    HW_PATH.submit,
    HW_PATH.myDuty,
@@ -101,8 +103,12 @@ describe("老師側欄 IA", () => {
    })
   ).toBe("我的私人課程")
   expect(resolveMobilePageTitle(HW_PATH.submit, "teacher")).toBe("功輔報更")
-  expect(resolveMobilePageTitle(HW_DAY_LOGS_PATH, "teacher")).toBe("功課紀錄")
-  expect(resolveMobilePageTitle(`${HW_DAY_LOGS_PATH}/student-1`, "teacher")).toBe("功課紀錄")
+  expect(
+   resolveTeacherPageTitle("/TeacherTrialStudents", {
+    homeworkTutoringNavVisible: true,
+    homeworkTutorOnly: false,
+   })
+  ).toBe("試堂學生")
  })
 })
 
@@ -120,10 +126,10 @@ describe("老師所有功能", () => {
    "課堂與點名",
    "班別與教學",
    "課室",
-   "功課紀錄",
    "功課輔導",
    "帳戶",
   ])
+  expect(sections.map((s) => s.label)).not.toContain("功課紀錄")
  })
 
  it("無功輔入口時地圖不含功輔分類", () => {
@@ -153,25 +159,21 @@ describe("老師所有功能", () => {
 })
 
 describe("財務側欄 IA", () => {
- it("固定為 6 個頂層列", () => {
+ it("固定為 5 個頂層列，不含計糧", () => {
   expect(FINANCE_MAIN_NAV.map((entry) => entry.label)).toEqual([
    "首頁",
-   "計糧",
    "出席紀錄",
    "繳費紀錄",
    "排程",
    "所有功能",
   ])
-  expect(FINANCE_MAIN_NAV.filter((entry) => entry.kind === "leaf")).toHaveLength(5)
-  expect(FINANCE_MAIN_NAV.find((e) => e.kind === "leaf" && e.path === "/Payroll")?.icon).toBe(
-   Wallet
-  )
+  expect(FINANCE_MAIN_NAV.filter((entry) => entry.kind === "leaf")).toHaveLength(4)
+  expect(FINANCE_MAIN_NAV.some((e) => e.kind === "leaf" && e.path === "/Payroll")).toBe(false)
  })
 
  it("角色主選單解析走財務真源", () => {
   expect(resolveRoleMainNav("finance").map((e) => e.label)).toEqual([
    "首頁",
-   "計糧",
    "出席紀錄",
    "繳費紀錄",
    "排程",
@@ -183,13 +185,13 @@ describe("財務側欄 IA", () => {
   const sections = buildFeatureSections("finance", FINANCE_ALL_FEATURES_NAV)
   expect(sections.map((s) => s.label)).toEqual([
    "首頁與通知",
-   "計糧與核對",
+   "出席與排程",
    "繳費",
    "設定",
   ])
   expect(
    filterAdminFeatureSections(sections, "Payroll").flatMap((s) => s.items.map((i) => i.label))
-  ).toEqual(["計糧"])
+  ).toEqual([])
  })
 
  it("手機標題跟財務 IA", () => {

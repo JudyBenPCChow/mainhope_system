@@ -5,12 +5,15 @@ description: >-
   退讀、改試堂價、重複單據診斷。Use when the user asks 安排補堂、調堂、補回取消堂、試堂、
   改期試堂、半價試堂、確認收款、改付款方式、停退、退讀、改為正價、作廢這張單,
   or names students + date/time for makeup, trial, withdraw, or receipt fix on MainHope_production.
+  貼上同事電郵要核對單據時只診斷；未說作廢、改付款、退讀或改價，不要寫庫。
   Not for 未完成補堂 PDF (leave-makeup-followup) or schema migrations.
 ---
 
 # 前台寫入（production：補堂／試堂／退讀／單據）
 
 用戶講完學生、科／班、日時後，**自己查 production、自己寫入**。不要只教人手點掣。
+
+貼上電郵、或只問某幾張單是否重複、多收、價目不符：先診斷並列出單據。該則沒有寫「作廢」「改付款」「退讀」「改價」「確認寫入」，就停，不要改庫。
 
 真源：**MainHope_production**（project ref `gudmbilboyhouotilrvt`）。優先 Supabase MCP `execute_sql`；MCP 不可用則 CLI `projects api-keys` 取 **service_role** + REST。anon／RLS 空陣列 ≠ 庫真係空。缺權限：**停、通知**，不要假資料交差。Cloud Agent 無查庫通道時同樣停；不要改用本對話舊名單。
 
@@ -24,7 +27,8 @@ description: >-
 
 | 用戶意圖 | 做什麼 | 不要做 |
 | --- | --- | --- |
-| 某生請假／取消堂 → 約補堂日時 | 調堂：綁 `leave_makeup_records.makeup_schedule_id` | 當全班改期；喺原班加堂（除非原班就讀＝全部補堂生） |
+| 貼上電郵或單號，問是否重複、多收、價目不符 | 只診斷：單號、狀態、金額、掛了哪筆試堂或報讀 | 未說作廢、改付款、退讀、改價就寫庫 |
+| 某生請假／取消堂 → 約補堂日時 | 調堂：綁 `leave_makeup_records.makeup_schedule_id` | 當全班改期；喺原班加堂（除非原班就讀＝全部補堂生）
 | 未完成補堂總表／PDF | skill `leave-makeup-followup` | 本 skill |
 | 試堂新排／改期／出單／確認收款 | 試堂流程（下） | 當補堂請假處理 |
 | 全班取消堂改日 | 班別詳情「安排補堂」（`makeup_of=`） | 逐個當個別調堂（除非用戶只要部分學生） |
@@ -117,18 +121,17 @@ description: >-
 - 用戶說「確認收款」→ 改 **`已收款`**，填付款方式；並做試堂權益抬池（見下）。  
 - 用戶說「還未收款」而誤標已收款 → **改回待收款**，清付款方式。
 
-### 確認收款後抬池（必做）
+### 確認收款後入帳（必做）
 
-對齊 `topUpEntitlementsForPayment`（試堂、無就讀報讀）：
+**禁止** `UPDATE student_entitlement_pools SET remaining_lessons = remaining_lessons + n`（欄位已拒絕直改）。
 
-1. 若該 `payment_detail_id` 尚無 `entitlement_consumption_events.reason=entitlement_top_up`：  
-2. 確保有池：`student_entitlement_pools`  
-   - `course_group='trial'`  
-   - `namespace_key='class:{class_id}'`  
-   - `source_enrollment_id=null`  
-   - `academic_year_id`＝該班學年  
-3. `initial_lessons`／`remaining_lessons` 各 **+lesson_count**  
-4. 寫 `entitlement_consumption_events`：`delta_lessons=+n`、`reason=entitlement_top_up`、`payment_detail_id` 已填
+出單用待收款；用戶說確認收款後呼叫：
+
+```sql
+select public.mark_payment_received_command('<payment_id>'::uuid, '轉數快');
+```
+
+同一交易內改已收款並插入 `entitlement_top_up`。已收款則只冪等補入帳。功課輔導班／`26SM` 明細會跳過專科帳本。不要先 `UPDATE payments.status` 再人手改尚餘。
 
 ### 試堂改期
 
@@ -212,7 +215,7 @@ description: >-
 
 1. 未作廢多於一張 → 進 **G**，不要再出第三張。
 2. 僅一張 **待收款** 半價：向用戶列該單；確認後作廢（G）再出原價單（`trial_type=原價試堂`；無半價優惠列；`total_amount=subtotal_amount=明細正價`）。把新單掛回 `trial_sessions.payment_id`。
-3. 僅一張 **已收款** 半價：先列；作廢有時間窗／第二人（G）。確認收款過的單作廢後須 clawback 試堂池。用戶未授權作廢已收款單 → 停。
+3. 僅一張 **已收款** 半價：先列；作廢有時間窗／第二人（G）。作廢交易內會退堂；不要另 PATCH 尚餘。用戶未授權作廢已收款單 → 停。
 4. 出新單前再次查未作廢試堂單；仍有就停。
 
 ### 新排試堂出單
@@ -232,11 +235,12 @@ description: >-
 | 觀察 | 原因 |
 | --- | --- |
 | `status` 已是作廢 | 已作廢；告訴用戶單號，不要再作廢 |
-| 開單超過 30 分鐘 | 需要 manager／alien **第二人**確認；agent 沒有對方密碼 → 停，請用戶在畫面完成 |
+| 操作者是外星人 | 不論開單多久，本人在畫面輸入密碼與原因即可；agent 仍不要代改狀態 |
+| 前台行政且開單超過 30 分鐘 | 需要管理層或外星人**第二人**確認；agent 沒有對方密碼 → 停，請用戶在畫面完成 |
 | 已收款且要整單作廢 | Edge 會寄管理層；已耗堂數大於作廢後應留堂 → 政策拒整單。列已扣堂數 |
 | 角色不是 admin／alien | 畫面本來就不可作廢 |
 | 學年編輯鎖 | 非現行／下一學年，admin 不可作廢 |
 
-Agent **不要**用 service_role 繞過密碼／第二人去改狀態。把診斷表交給用戶；待收款、開單 ≤30 分鐘：請用戶在收款紀錄按作廢（密碼＋原因）。用戶要 agent 代作廢已收款或逾時單 → 停。
+Agent **不要**用 service_role 繞過密碼去改狀態。把診斷表交給用戶。外星人可在畫面自行作廢，不論開單多久。前台行政：待收款或開單 ≤30 分鐘，請在收款紀錄按作廢（密碼＋原因）；逾時須第二人，agent 不要代作。
 
-作廢成功後（用戶在畫面完成、或確認庫已作廢）：核對 `trial_sessions.payment_id` 不要掛著已作廢單；出正確新單後改掛。已收款作廢須有 clawback；沒有就標明缺口，不要當完成。
+作廢成功後（用戶在畫面完成、或確認庫已作廢）：核對 `trial_sessions.payment_id` 不要掛著已作廢單；出正確新單後改掛。作廢與退堂已同一交易；不要再人手改尚餘。

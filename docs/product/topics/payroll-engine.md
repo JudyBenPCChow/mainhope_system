@@ -9,6 +9,10 @@
 | 索引 | [`BACKLOG.md`](../BACKLOG.md) |
 | 營運指南（財務／管理層） | [`PAYROLL_GUIDE.md`](../policies/staffing/PAYROLL_GUIDE.md)（另有 `.docx`） |
 
+## 2026-11-06：無畫面出糧
+
+`/Payroll` 工作台已拆；財務角色停用。計算引擎、`payroll_runs`、結算過帳、營運總覽預估、員工績效仍用。每月流程見 [`payroll-ops-without-ui.md`](./payroll-ops-without-ui.md) 與指南第 14 章。本題狀態維持 `done`，不要當引擎未完成而重開。
+
 ## 目前進度（2026-08-04 晚）
 
 ### 已完成：正式引擎（端到端第一波）
@@ -27,7 +31,9 @@
 ### 已知缺口／跟進
 
 - **Sophie Yu**（2026-08-07）：已入 `teachers`＋`payroll_rates` 固定月薪 $16,000（MPF 前；`mpf: true`）；migration `20260807094500_sophie_yu_payroll_enrollment.sql`
+- **Sophie Yu**（2026-10-01）：固定月薪調整為 $17,000（僱員／僱主強積金各 $850，實收 $16,150）。2026-03-01 至 2026-09-30 仍為 $16,000。migration `20261030122040_sophie_yu_salary_17000.sql`、`20261030122602_sophie_yu_salary_17000_from_october.sql`
 - **Elaine Yao**（2026-10-06）：`payroll_rates` 兼職 HC（初中 $120+$50／人頭；高中 $150+$70／人頭）＋功輔時薪 $100；合約 2026-09-13；migration `20261006144000_elaine_yao_payroll_rates.sql`
+- **Katie Lee**（2026-10-01）：不再用固定月薪。兼職 HC（初中 $130＋其後每人頭 $60；高中 $150＋其後每人頭 $70）＋功輔時薪 $100。2026-09-30 或之前仍為固定月薪 $20,000。仍計強積金。migration `20261103233000_katie_lee_hc_from_october.sql`
 - **Cody Cheong** 不在 `teachers` 表 → WFH 列暫不會出現
 - 功輔時薪／Christine 功輔佣金 → [`homework-tutoring-payroll.md`](./homework-tutoring-payroll.md)
 - 費率管理 UI（`/Payroll/Rates`）未做

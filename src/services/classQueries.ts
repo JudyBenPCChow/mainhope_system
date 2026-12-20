@@ -781,6 +781,7 @@ export type ClassStudentRow = {
  grade: string | null
  school: string | null
  enrollDate: string | null
+ withdrawEffectiveDate: string | null
  status: string
  enrollmentPeriod: EnrollmentFormValue | null
  sessionNumbers: number[]
@@ -820,6 +821,7 @@ export async function fetchClassStudents(
       grade: row.grade,
       school: row.school,
       enrollDate: row.enrollDate,
+      withdrawEffectiveDate: row.withdrawEffectiveDate,
       status: row.status,
       enrollmentPeriod: row.enrollmentPeriod,
       sessionNumbers,
@@ -839,6 +841,7 @@ export async function fetchClassStudents(
      grade: row.grade,
      school: row.school,
      enrollDate: row.enrollDate,
+     withdrawEffectiveDate: row.withdrawEffectiveDate,
      status: row.status,
      enrollmentPeriod: row.enrollmentPeriod,
      sessionNumbers,

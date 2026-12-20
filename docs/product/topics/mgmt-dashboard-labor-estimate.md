@@ -6,7 +6,7 @@
 | 優先 | 中 |
 | 範圍 | `/MgmtDashboard` 毛利／毛利率（及純利減項）：未結算月份以計糧草稿 `payroll_runs.snapshot` 當預估工資 |
 | 不含 | 成本分析 `/HkExpenses`（只計已確認日記帳）；員工績效；觸發 live 重算；改計糧結算／過帳 |
-| 索引 | [`BACKLOG.md`](../BACKLOG.md) |
+| 索引 | [`BACKLOG.md`](../BACKLOG.md) 已完成 |
 | 觸發 | 2026-09-08：計糧草稿快取已落地，管理層要月中睇毛利，唔好一直「—」 |
 | 相關 | [`mgmt-dashboard-overhaul.md`](./mgmt-dashboard-overhaul.md) 波次 4 · [`mgmt-dashboard-kpi-spec.md`](./mgmt-dashboard-kpi-spec.md) · [`hk-expense-cost-stats.md`](./hk-expense-cost-stats.md) · [`intelligence-analytics-ia-review.md`](./intelligence-analytics-ia-review.md) |
 
@@ -25,7 +25,7 @@
 3. **未過帳且無草稿**（本月從未開計糧或尚無計算）：毛利維持「—」。
 4. **只讀草稿**，唔呼叫 `loadPayrollWorkbench`、唔 live 重算、唔寫 `calc_at`。
 5. **成本分析、日記帳**仍然只顯示已確認列；預估唔入帳。
-6. 草稿過期（計糧頁會重算）唔影響總覽：總覽顯示當時快照，文案寫明尚未結算。
+6. 草稿過期（對話重算出工資單時會覆寫）唔影響總覽：總覽顯示當時快照，文案寫明尚未結算。
 
 ## 關帳
 

@@ -93,7 +93,7 @@ ${APO_NO_HALLUCINATION_RULE}
 export const APO_ROUTES_COMPACT = `
 ## 主要頁面（paths 用右側路由）
 全角色：首頁 /Home、所有功能 /AllFeatures、進行點名 /Attendance、排程 /Schedule、出席紀錄 /AttendanceRecords、收件匣 /Inbox、教學紀錄 /TeachingRecords
-admin：前台指引 /FrontDeskWizard、明日提醒 /TomorrowReminders、話術庫 /ScriptLibrary、學生 /Students、家長報讀申請 /PortalEnrollmentRequests、增退 /EnrollmentChanges、試堂 /TrialSessions、私人課程 /PrivateTutoring、人數報表 /EnrollmentReports、宣傳配對 /PromotionMatch、班別 /Classes、老師 /Teachers、檔期 /TeacherAvailability、課室 /Classrooms、校曆 /AcademicCalendar、老師請假處理 /TeacherLeaveWizard、請假 /LeaveManagement、約房審批 /RoomBookingAdmin、收款 /Payments、繳費紀錄 /PaymentHistory、單據／堂數更正 /PaymentCorrection、優惠 /PaymentDiscounts、營運總覽 /MgmtDashboard、計糧 /Payroll
+admin：前台指引 /FrontDeskWizard、明日提醒 /TomorrowReminders、話術庫 /ScriptLibrary、學生 /Students、家長報讀申請 /PortalEnrollmentRequests、增退 /EnrollmentChanges、試堂 /TrialSessions、私人課程 /PrivateTutoring、人數報表 /EnrollmentReports、宣傳配對 /PromotionMatch、班別 /Classes、老師 /Teachers、檔期 /TeacherAvailability、課室 /Classrooms、校曆 /AcademicCalendar、老師請假處理 /TeacherLeaveWizard、請假 /LeaveManagement、約房審批 /RoomBookingAdmin、收款 /Payments、繳費紀錄 /PaymentHistory、單據／堂數更正 /PaymentCorrection、優惠 /PaymentDiscounts、營運總覽 /MgmtDashboard
 teacher：時間表 /TeacherTimetable、我的班別 /Classes、我的私人課程 /PrivateTutoring、預約空房 /RoomBooking（收件匣見全角色）
 alien 另加：用戶 /Users、課程 /Courses、話術／優惠亦可、系統問題 /SystemIssues、AI報表 /AiReports、推薦回贈 /ReferralRebates
 `.trim()
@@ -160,7 +160,6 @@ ${APO_SYSTEM_DIRECTIVES}
 - /PaymentCorrection 單據／堂數更正（已繳堂數調動）
 - /PaymentDiscounts 優惠折扣（編輯多半 alien）
 - /MgmtDashboard 營運總覽（含堂數缺口／待補跟進）
-- /Payroll 計糧（含授課堂數／出席統計）
 
 ### teacher
 - /TeacherTimetable 時間表
@@ -201,6 +200,7 @@ ${APO_SYSTEM_DIRECTIVES}
 - 星期、年級：下拉選單。
 - 學年：checkbox 多選，不可手打學年代碼。
 - 學費快捷：HKD 275／300／825（標準單堂：初中 275、高中 300）。
+- 私人課程每節學費：HKD 650、850。
 - **連堂**：一節排程可佔連續兩格時段；點名時連堂＝扣 **2 堂**（每個 schedule 各寫一列）。
 
 ## 課室（營運）
@@ -273,7 +273,7 @@ ${APO_SYSTEM_DIRECTIVES}
 - 入口：/TrialSessions（admin、alien）
 - **出單先上紙**：全價／半價／免費一律經收款登記出單並確認；免費出 $0 單、堂數 1。未確認＝唔上點名紙。半價＝正價＋優惠 50%。計人頭手選、無預設。
 - **轉正式報讀**：未點名仍可轉（畫面會警告）；可搜尋改選其他班別（預設試堂班）並填備註；可揀報讀形式（常規報讀／暑期期數／單堂）。常規與暑期預設由下一堂開始，可改指定未來排程。學費去收款登記。結果＝已轉化。
-- **流失／其他**：標流失（時間不合、學費等）或其他結果（改期、暫掛、只試不報）；改報其他班用正式報讀，不要記在其他結果。與「已預約／已完成／取消」status 分開。流失須先取消試堂。
+- **流失／其他**：標流失（時間不合、學費等）或其他結果（改期、暫掛、只試不報）；改報其他班用正式報讀，不要記在其他結果。與「已預約／已完成／取消」status 分開。標流失不取消已上試堂、不刪出席。尚未上課而不來，用取消試堂。
 - 轉化率：已轉化 ÷（已轉化＋已流失＋其他）。已結案或已報讀該班不可再轉正。
 - 確認收款後試堂生先出現喺該堂點名紙（標「試堂」）；老師收件匣會收到試堂通知。試堂 ≠ 單堂報讀。
 
@@ -304,7 +304,7 @@ ${APO_SYSTEM_DIRECTIVES}
 - 堂數對帳跟進：/MgmtDashboard（營運總覽堂數缺口）；單一學生見詳情「報讀班別」
 - 試堂：/TrialSessions（全價／半價／免費一律出單確認後先上點名紙；免費 $0、堂數 1；半價＝正價＋50% 優惠）
 - 試堂轉正式報讀：未點名仍可轉（會警告）→「轉正式報讀」（可改選其他班別、可填備註；可揀常規報讀／期數／單堂；預設下一堂，可改未來排程；學費去收款登記）→ 結果「已轉化」
-- 試堂復盤：可「標流失」或「其他結果」（改期／暫掛等）；改報其他班用正式報讀。與 status（已預約／已完成／取消）分開；流失須先取消
+- 試堂復盤：可「標流失」或「其他結果」（改期／暫掛等）；改報其他班用正式報讀。與 status（已預約／已完成／取消）分開；標流失不取消已上試堂
 - 收件匣：/Inbox（排程／班別／請假／增退讀／試堂確認／點名提醒；行政待辦看板已廢除）
 - 新增老師主檔：/Teachers（只建主檔）
 - 新增專班老師登入帳號：僅 alien；/Users →「新增專班老師用戶」→ 綁老師＋電郵；臨時密碼只顯示一次；需 Auth＋app_users（role=teacher 且有 teacher_id）

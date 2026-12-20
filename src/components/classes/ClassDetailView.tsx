@@ -59,6 +59,11 @@ import { summarizeClassTeacherScheduleMismatch } from "@/lib/privateClassTeacher
 import { sortSchedulesByDateTime } from "@/services/privateTutoringQueries"
 import { formatUnknownError } from "@/lib/formatUnknownError"
 import { useAppBanner } from "@/lib/appBanner"
+import {
+ ENROLLMENT_PAY_MESSAGE,
+ enrollmentAddedTitle,
+ enrollmentLeavePayMessage,
+} from "@/lib/bannerEnrollmentCopy"
 import { useAppConfirm } from "@/lib/appConfirm"
 import { reportUserFacingError } from "@/lib/mgmtErrorReporting"
 import { WrittenSideEffectError } from "@/lib/writtenSideEffectError"
@@ -72,14 +77,14 @@ import { confirmNonCurrentAcademicYearWrite } from "@/lib/academicYearSoftGuard"
 import { resolveEnrollmentAttendanceOptions } from "@/lib/enrollmentAttendanceConfirm"
 import { confirmEnrollmentNoticeIfPresent } from "@/lib/enrollmentNoticeConfirm"
 import { resolveSoftCancelScheduleOptions } from "@/lib/scheduleSoftCancelConfirm"
-import { classDisplayName, formatClassLabel } from "@/lib/courseLabel"
+import { classDisplayName, formatClassLabel, formatClassWhenLabel } from "@/lib/courseLabel"
 import { paymentsReceiveHref } from "@/lib/paymentsReceiveHref"
 import { classKindLabel, resolveClassKind } from "@/lib/privateClassKind"
 import {
  classGradeDisplayText,
  normalizeStoredClassGradeLabels,
 } from "@/lib/classGrade"
-import { TUITION_PRICE_PRESETS_HKD } from "@/lib/tuitionPricePresets"
+import { PRIVATE_TUITION_PRICE_PRESETS_HKD, TUITION_PRICE_PRESETS_HKD } from "@/lib/tuitionPricePresets"
 import { cn } from "@/lib/utils"
 import { getTeacherScopeTeacherId } from "@/lib/teacherScope"
 import {
@@ -170,6 +175,7 @@ import {
  parseClassDetailTab,
  type ClassDetailTabId,
 } from "@/lib/classDetailTabs"
+import { partitionClassRoster } from "@/lib/classRosterPartition"
 import { replaceTabSearchParam } from "@/lib/detailTabSearch"
 import { localYmd } from "@/services/scheduleQueries"
 
@@ -376,12 +382,17 @@ export function ClassDetailView() {
  const classYearLocked = false
  const isPrivateClass = cls?.class_kind === "private"
  const privateCapacity = cls?.capacity != null ? Math.max(0, cls.capacity) : null
+ /** 名單不顯示已退讀；已退讀可再次加入。休學／退選仍佔名額。 */
+ const { current: rosterStudents, former: formerStudents } = useMemo(
+  () => partitionClassRoster(students),
+  [students]
+ )
  const canAddPrivateStudent =
   Boolean(isPrivateClass) &&
   canManageClass &&
   !classYearLocked &&
   !isTeacherPortal &&
-  (privateCapacity == null || students.length < privateCapacity)
+  (privateCapacity == null || rosterStudents.length < privateCapacity)
  const isOwnTeacherClass = Boolean(
   teacherScopeId && cls?.teacher_id && cls.teacher_id === teacherScopeId
  )
@@ -617,7 +628,7 @@ export function ClassDetailView() {
   if (courseChanging) {
    const parts = [
     "更換課程模板後，班別編碼、科目與年級會一併更新。",
-    students.length > 0 ? `目前已有 ${students.length} 位就讀學生。` : null,
+    rosterStudents.length > 0 ? `目前已有 ${rosterStudents.length} 位就讀學生。` : null,
     schedules.length > 0 ? `目前已有 ${schedules.length} 筆排程。` : null,
     "這些紀錄不會自動清除。確定繼續？",
    ].filter(Boolean)
@@ -1278,8 +1289,6 @@ export function ClassDetailView() {
   )
  }
 
- /** 名單不顯示已退讀；已退讀可再次加入。休學／退選仍佔名額。 */
- const rosterStudents = students.filter((s) => s.status !== "已退讀")
  const addableStudents = (() => {
   const occupiedIds = new Set(rosterStudents.map((s) => s.studentId))
   return allStudents.filter((s) => !occupiedIds.has(s.id))
@@ -1290,7 +1299,7 @@ export function ClassDetailView() {
   setAddingStudentId(studentId)
   setAddStudentErr(null)
   try {
-   if (isPrivateClass && privateCapacity != null && students.length >= privateCapacity) {
+   if (isPrivateClass && privateCapacity != null && rosterStudents.length >= privateCapacity) {
     setAddStudentErr("此私人班別已達人數上限")
     return
    }
@@ -1378,10 +1387,22 @@ export function ClassDetailView() {
    invalidateEnrollmentChangesDataCache()
    const addedName =
     allStudents.find((s) => s.id === studentId)?.full_name?.trim() || "學生"
+   const addedTitle = enrollmentAddedTitle({
+    studentName: addedName,
+    classLabel: classDisplayName({ subject: cls?.subject, courseName: cls?.course_name }),
+    whenLabel: formatClassWhenLabel(cls?.day_of_week, cls?.time_slot),
+   })
+   const payAction = {
+    pageLabel: "收款登記",
+    to: paymentsReceiveHref({
+     studentId,
+     enrollmentClassIds: [cid],
+    }),
+   }
    if (sideEffect) {
     const leaveNote =
      firstLeaveId && autoLeaveCount > 0
-      ? ` 已為 ${autoLeaveCount} 堂過去排程建立請假（待安排）。`
+      ? ` 已同步建立 ${autoLeaveCount} 堂請假。`
       : ""
     reportUserFacingError(sideEffect, { source: "ClassDetailView.onAddStudentToClass" })
     pushBanner({
@@ -1392,28 +1413,16 @@ export function ClassDetailView() {
    } else if (firstLeaveId) {
     pushBanner({
      tone: "success",
-     title: `已加入報讀：${addedName}`,
-     message: `報讀已建立；已為 ${autoLeaveCount} 堂過去排程建立請假（待安排）。請安排補堂，並前往收款／出單確認學費。`,
-     action: {
-      pageLabel: "請假管理",
-      to: `/LeaveManagement?${new URLSearchParams({
-       studentId,
-       record: firstLeaveId,
-      }).toString()}`,
-     },
+     title: addedTitle,
+     message: enrollmentLeavePayMessage(autoLeaveCount),
+     action: payAction,
     })
    } else {
     pushBanner({
      tone: "success",
-     title: `已加入報讀：${addedName}`,
-     message: "報讀已建立。請前往收款／出單確認學費，權益池才會增加可上課堂數。",
-     action: {
-      pageLabel: "收款／出單",
-      to: paymentsReceiveHref({
-       studentId,
-       enrollmentClassIds: [cid],
-      }),
-     },
+     title: addedTitle,
+     message: ENROLLMENT_PAY_MESSAGE,
+     action: payAction,
     })
    }
    setAddStudentId("")
@@ -1465,6 +1474,8 @@ export function ClassDetailView() {
     s.fullName
    )
    if (attOpts === "abort") return
+   let successTitle = "已退讀"
+   let successMessage = `${s.fullName} 已標為已退讀。`
    if (isPrivateClass) {
     await withdrawPrivateEnrollment({
      enrollmentId: s.enrollmentId,
@@ -1500,8 +1511,12 @@ export function ClassDetailView() {
      reason: null,
      ...attOpts,
     })
+    if (prefer.scheduledDate > today) {
+     successTitle = "已安排退讀"
+     successMessage = `${s.fullName} 將自「${prefer.label}」起退讀。該堂之前狀態仍為就讀中，生效當日會改為已退讀。`
+    }
    }
-   pushBanner({ tone: "success", title: "已退讀", message: `${s.fullName} 已標為已退讀。` })
+   pushBanner({ tone: "success", title: successTitle, message: successMessage })
    invalidateStudentsListDataCache()
    invalidateClassesListDataCache()
    invalidateEnrollmentChangesDataCache()
@@ -1525,7 +1540,7 @@ export function ClassDetailView() {
   if (
    !(await confirmDialog({
     title: "手誤清除報讀",
-    description: `確定清除「${studentName}」在此班的報讀？會刪除該筆報讀及增退紀錄，並作廢該班到課宣告。已扣堂數不會退回。若本班已有出席，請改用退讀或轉時間。`,
+    description: `確定清除「${studentName}」在此班的報讀？會刪除該筆報讀及增退紀錄，並取消這生在這班已排的堂。已扣堂數不會退回。若本班已有出席，請改用退讀或轉時間。`,
     confirmText: "確認清除",
     tone: "destructive",
     confirmInput: {
@@ -1695,7 +1710,7 @@ export function ClassDetailView() {
       ? `原應出席：${formatStudentNameList(result.attendingNames)}`
       : null,
      result.singleSessionMoved > 0
-      ? `單堂選堂已改掛 ${result.singleSessionMoved} 人`
+      ? `有 ${result.singleSessionMoved} 人的單堂已改到新的一堂`
       : null,
     ]
      .filter(Boolean)
@@ -2249,7 +2264,7 @@ export function ClassDetailView() {
          >
           <>
            <div className="flex flex-wrap gap-2">
-            {TUITION_PRICE_PRESETS_HKD.map((p) => (
+            {(isPrivateClass ? PRIVATE_TUITION_PRICE_PRESETS_HKD : TUITION_PRICE_PRESETS_HKD).map((p) => (
              <Button
               key={p}
               type="button"
@@ -2362,7 +2377,7 @@ export function ClassDetailView() {
 
       <div className="grid grid-cols-3 gap-2 md:gap-3">
        <div className="rounded-xl border border-info bg-info p-2.5 text-center text-info-foreground shadow-sm md:p-4">
-        <div className="text-xl font-bold tabular-nums md:text-3xl">{students.length}</div>
+        <div className="text-xl font-bold tabular-nums md:text-3xl">{rosterStudents.length}</div>
         <div className="text-[11px] font-medium opacity-90 md:text-xs">就讀學生</div>
        </div>
        <div className="rounded-xl border border-info bg-info p-2.5 text-center text-info-foreground shadow-sm md:p-4">
@@ -2454,7 +2469,7 @@ export function ClassDetailView() {
           )}
           {!isPrivateClass ? (
            <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-            報讀只建立就讀關係。可上課堂數須經收款確認後才入權益池，請勿在此手動填寫堂數。
+            報讀只建立就讀關係。確認收款後，已繳堂數才會增加。請勿在此手動填寫堂數。
            </p>
           ) : null}
           {!isPrivateClass ? (
@@ -2634,6 +2649,47 @@ export function ClassDetailView() {
        ))}
        </StaggerList>
       )}
+      <section className="space-y-3 border-t border-border pt-4">
+       <h2 className="text-sm font-semibold text-foreground">
+        曾報讀學生名單（{formerStudents.length}）
+       </h2>
+       {formerStudents.length === 0 ? (
+        <p className="text-sm text-muted-foreground">尚無曾報讀學生。</p>
+       ) : (
+        <StaggerList as="div" className="space-y-3">
+         {formerStudents.map((s) => (
+          <StaggerItem
+           key={s.enrollmentId}
+           as="div"
+           className={cn(
+            "flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 shadow-sm",
+            preview?.kind === "student" && preview.id === s.studentId && "bg-info/15"
+           )}
+          >
+           <button
+            type="button"
+            onClick={() => openStudent(s.studentId)}
+            className="min-w-0 flex-1 text-left transition-all hover:opacity-90 active:scale-[0.99]"
+           >
+            <div className="text-lg font-semibold text-primary">{s.fullName}</div>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+             <span>
+              {s.grade ?? "—"} · {s.school ?? "—"} · 報讀：{s.enrollDate ?? "—"}
+              {s.withdrawEffectiveDate ? ` · 退讀：${s.withdrawEffectiveDate}` : ""}
+             </span>
+             {s.enrollmentFormLabel ? (
+              <Tag tone={statusToTagTone(s.enrollmentFormLabel)} size="sm">
+               {s.enrollmentFormLabel}
+              </Tag>
+             ) : null}
+            </div>
+           </button>
+           <Tag tone={statusToTagTone(s.status)} size="sm">{s.status}</Tag>
+          </StaggerItem>
+         ))}
+        </StaggerList>
+       )}
+      </section>
      </div>
     ) : null}
 

@@ -31,6 +31,7 @@ import { formatClassLabel, formatClassPickLabel, formatClassWhenLabel } from "@/
 import { confirmEnrollmentNoticeIfPresent } from "@/lib/enrollmentNoticeConfirm"
 import { reportUserFacingError } from "@/lib/mgmtErrorReporting"
 import { paymentsReceiveHref } from "@/lib/paymentsReceiveHref"
+import { TRIAL_RECORD_FOCUS_LABEL, trialRecordFocusHref } from "@/lib/trialRecordHref"
 import { WrittenSideEffectError } from "@/lib/writtenSideEffectError"
 import { statusToTagTone } from "@/lib/statusTag"
 import { isActualPresentStatus } from "@/lib/attendancePresence"
@@ -74,13 +75,18 @@ import { localYmd } from "@/services/scheduleQueries"
 import { fetchAllTeachers, type TeacherRecord } from "@/services/teacherQueries"
 import { useAppBanner } from "@/lib/appBanner"
 import {
+ TRIAL_PAY_MESSAGE,
+ classNameFromPickLabel,
+ timeFromDatedLabel,
+ trialRegisteredTitle,
+} from "@/lib/bannerEnrollmentCopy"
+import {
  getTrialSessionsDataCache,
  invalidateTrialSessionsDataCache,
  isTrialSessionsCacheFresh,
  setTrialSessionsDataCache,
 } from "@/components/trials/trialSessionsState"
 import {
- cancelAndRecordTrialLost,
  convertTrialToEnrollment,
  deleteTrialSession,
  fetchTrialsWithRelations,
@@ -90,12 +96,12 @@ import {
  recordTrialOutcome,
  rescheduleTrialSession,
  trialCanConvert,
+ trialCanReleaseSchedule,
  trialCanRecordLost,
  trialCanRecordOutcome,
  trialConvertBlockedReason,
  trialConvertRollCallWarning,
  trialLostBlockedReason,
- trialLostWillCancel,
  trialStatusCategory,
  trialTypeCategory,
  updateTrialSession,
@@ -254,6 +260,7 @@ export function TrialSessionsView() {
  const [addStudentId, setAddStudentId] = useState("")
  const [prefillName, setPrefillName] = useState("")
  const [searchParams] = useSearchParams()
+ const focusTrialId = searchParams.get("trialId")?.trim() ?? ""
  useEffect(() => {
   const studentId = searchParams.get("studentId")?.trim() ?? ""
   const classId = searchParams.get("classId")?.trim() ?? ""
@@ -379,7 +386,6 @@ export function TrialSessionsView() {
    schedStart: r.sched_start,
    schedEnd: r.sched_end,
    trialScheduleId: r.schedule_id,
-   rollCallDone: r.roll_call_done,
    teacherComment: r.teacher_comment,
    teacherCommentAt: r.teacher_comment_at,
    teacherCommentByName: r.teacher_comment_by_name,
@@ -533,7 +539,7 @@ export function TrialSessionsView() {
   const warn = trialConvertRollCallWarning(r)
   if (warn) {
    const ok = await confirmDialog({
-    title: "尚未完成試堂點名",
+    title: "試堂排程未點名",
     description: warn,
     confirmText: "仍要正式報讀",
     cancelText: "返回",
@@ -579,20 +585,19 @@ export function TrialSessionsView() {
  }
 
  const holdTrialSchedule = async (id: string) => {
+  const row = rows.find((item) => item.id === id)
+  if (row && !trialCanReleaseSchedule(row)) {
+   setReleaseScheduleId(null)
+   pushBanner({
+    tone: "warning",
+    title: "不可取消這次排程",
+    message: "此試堂生已有出席。請改用正式報讀或標流失。",
+   })
+   return
+  }
   setReleaseSaving(true)
   try {
-   const hits = await previewTrialAttendanceImpact(id)
-   const choice = await resolveTrialAttendanceDelete(
-    confirmDialog,
-    hits,
-    "取消這次排程會刪除出席"
-   )
-   if (choice === "abort") return
-   await updateTrialSession(
-    id,
-    { status: TRIAL_AWAITING_RESCHEDULE_STATUS },
-    trialAttendanceOptionsFromHits(choice, hits)
-   )
+   await updateTrialSession(id, { status: TRIAL_AWAITING_RESCHEDULE_STATUS })
    setReleaseScheduleId(null)
    await reload()
    pushBanner({
@@ -816,6 +821,7 @@ export function TrialSessionsView() {
 
  const filtered = useMemo(() => {
   return rows.filter((r) => {
+   if (focusTrialId && r.id === focusTrialId) return true
    if (urlStudentId && r.student_id !== urlStudentId) return false
    if (listScope === "open" && r.outcome !== "open") return false
    if (listScope === "closed" && r.outcome === "open") return false
@@ -851,7 +857,23 @@ export function TrialSessionsView() {
   registrationTab,
   receiptTab,
   personQuery,
+  focusTrialId,
  ])
+
+ const focusReloadFor = useRef<string | null>(null)
+ useEffect(() => {
+  if (!focusTrialId || loading) return
+  if (!rows.some((row) => row.id === focusTrialId)) {
+   if (focusReloadFor.current === focusTrialId) return
+   focusReloadFor.current = focusTrialId
+   void reload()
+   return
+  }
+  const frame = requestAnimationFrame(() => {
+   document.getElementById(`trial-row-${focusTrialId}`)?.scrollIntoView({ block: "center" })
+  })
+  return () => cancelAnimationFrame(frame)
+ }, [focusTrialId, loading, rows, filtered, reload])
 
  const activeFilterCount = useMemo(() => {
   let n = 0
@@ -1125,7 +1147,7 @@ export function TrialSessionsView() {
   setAddSaving(true)
   setAddErr(null)
   try {
-   await insertTrialSession({
+   const trialId = await insertTrialSession({
     student_id: addStudentId,
     class_id: addClassId,
     schedule_id: addScheduleId,
@@ -1136,19 +1158,33 @@ export function TrialSessionsView() {
     counts_toward_headcount: addCountsHeadcount === "1",
    })
    setAddOpen(false)
+   const studentName =
+    studentPickList.find((s) => s.id === addStudentId)?.full_name ?? ""
    pushBanner({
     tone: "success",
-    title: "已建立試堂",
-    message:
-     "請到收款登記出單並確認收款後，學生才會出現在點名紙（含 $0 免費試堂）。連堂請核對堂數。",
+    title: trialRegisteredTitle({
+     studentName,
+     dateYmd: selectedSched.date,
+     classLabel: classNameFromPickLabel(selectedAddClass?.classLabel || selectedAddClass?.label || ""),
+     timeLabel: timeFromDatedLabel(selectedSched.date, selectedSched.label),
+    }),
+    message: TRIAL_PAY_MESSAGE,
+    actions: [
+     {
+      pageLabel: "試堂紀錄",
+      label: TRIAL_RECORD_FOCUS_LABEL,
+      to: trialRecordFocusHref(trialId),
+     },
+     {
+      pageLabel: "收款登記",
+      to: paymentsReceiveHref({
+       studentId: addStudentId,
+       trials: [{ classId: addClassId, trialType: addTrialType }],
+      }),
+     },
+    ],
    })
    await reload()
-   navigate(
-    paymentsReceiveHref({
-     studentId: addStudentId,
-     trials: [{ classId: addClassId, trialType: addTrialType }],
-    })
-   )
   } catch (e) {
    const msg = e instanceof Error ? e.message : "建立試堂失敗"
    reportUserFacingError(e, { source: "TrialSessionsView.submitAdd", setErr: setAddErr, userMessage: msg })
@@ -1411,15 +1447,17 @@ export function TrialSessionsView() {
           ? `${String(r.sched_start).slice(0, 5)}–${String(r.sched_end).slice(0, 5)}`
           : "看排程"
         const selected = previewTrialId === r.id || mobileTrialId === r.id
+        const located = focusTrialId === r.id
         return (
         <StaggerItem
          key={r.id}
          as="tr"
+         id={`trial-row-${r.id}`}
          onClick={() => openTrial(r)}
          className={cn(
           "cursor-pointer border-b border-border last:border-0 transition-colors",
-          selected ? "bg-info/15 hover:bg-info/20" : "hover:bg-muted/60",
-          !selected && idx % 2 === 1 && "bg-muted/20"
+          located || selected ? "bg-info/15 hover:bg-info/20" : "hover:bg-muted/60",
+          !located && !selected && idx % 2 === 1 && "bg-muted/20"
          )}
         >
          <td className="px-3 py-2 align-top">
@@ -1626,7 +1664,7 @@ export function TrialSessionsView() {
                 改期
                </button>
               ) : null}
-              {!trialIsCancelled(r.status) && !awaitingReschedule ? (
+              {trialCanReleaseSchedule(r) ? (
                <button
                 type="button"
                 className="text-xs font-medium text-destructive hover:underline"
@@ -2037,7 +2075,7 @@ export function TrialSessionsView() {
        message: [
         targetOpt?.label ? `${targetOpt.label} · ${payload.formLabel}` : payload.formLabel,
         payload.note ? `備註：${payload.note}` : null,
-        result.rollCallPending ? "正式報讀時尚未完成試堂點名" : null,
+        result.rollCallPending ? "正式報讀時試堂排程未點名" : null,
         "學費請到收款登記處理。",
        ]
         .filter(Boolean)
@@ -2062,7 +2100,7 @@ export function TrialSessionsView() {
         title: e.headline,
         message: [
          e.message,
-         "報讀已建立；若試堂仍待跟進，可再開正式報讀只補結結果。到課宣告請到學生詳情跟進。",
+         "報讀已建立；若試堂仍待跟進，可再開正式報讀只補結結果。請到學生詳情核對之後要上的堂。",
         ]
          .filter(Boolean)
          .join(" "),
@@ -2091,14 +2129,6 @@ export function TrialSessionsView() {
     open={outcomeId != null && outcomeTarget != null}
     target={outcomeTarget}
     defaultOutcome={outcomeDefault}
-    lostWillCancel={
-     outcomeId != null
-      ? (() => {
-         const row = rows.find((x) => x.id === outcomeId)
-         return row ? trialLostWillCancel(row) : false
-        })()
-      : false
-    }
     onOpenChange={(open) => {
      if (!open) setOutcomeId(null)
     }}
@@ -2111,38 +2141,12 @@ export function TrialSessionsView() {
       reason: payload.reason,
       note: payload.note,
      })
-     if (payload.outcome === "lost") {
-      const hits = trialLostWillCancel(row)
-       ? await previewTrialAttendanceImpact(outcomeId)
-       : []
-      if (hits.length > 0) {
-       const choice = await resolveTrialAttendanceDelete(
-        confirmDialog,
-        hits,
-        "標流失會取消試堂並刪除出席"
-       )
-       if (choice === "abort") throw new Error("已取消操作")
-       await cancelAndRecordTrialLost({
-        trialId: outcomeId,
-        reason: payload.reason,
-        note: payload.note,
-        ...trialAttendanceOptionsFromHits(choice, hits),
-       })
-      } else {
-       await cancelAndRecordTrialLost({
-        trialId: outcomeId,
-        reason: payload.reason,
-        note: payload.note,
-       })
-      }
-     } else {
-      await recordTrialOutcome({
-       trialId: outcomeId,
-       outcome: "other",
-       reason: payload.reason,
-       note: payload.note,
-      })
-     }
+     await recordTrialOutcome({
+      trialId: outcomeId,
+      outcome: payload.outcome,
+      reason: payload.reason,
+      note: payload.note,
+     })
      setOutcomeId(null)
      await reload()
      pushBanner({
@@ -2165,7 +2169,7 @@ export function TrialSessionsView() {
      </DialogHeader>
      <div className="grid gap-3 text-sm">
       <p className="text-muted-foreground">
-       只拿掉這一次上課，試堂仍待跟進。可即時改另一天，或先不排、之後再選。若已點名，確認離開這堂時會刪除該堂出席。這不是標流失。
+       只拿掉這一次上課，試堂仍待跟進。可即時改另一天，或先不排、之後再選。此試堂生已有出席時不可使用，也不會刪除出席。這不是標流失。
       </p>
       <div className="flex flex-wrap justify-end gap-2">
        <Button

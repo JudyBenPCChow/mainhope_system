@@ -15,6 +15,7 @@ import { formatYearMonthLabel, type HomeworkDivision } from "@/lib/homeworkTutor
 import {
   HW_DAY_LOGS_PATH,
   HW_PATH,
+  homeworkDayLogsEntryVisible,
   homeworkTutoringHomePath,
   isHomeworkTutoringPath,
   isHwDayLogsPath,
@@ -76,10 +77,15 @@ import {
   clearHomeworkOccupancySchedules,
   setHomeworkRosterMonthStatus,
   upsertHomeworkAvailability,
+  upsertHomeworkAvailabilityBatch,
   type HomeworkClassRef,
   type HomeworkEnrollmentRow,
   type PublishHomeworkDutyDayInput,
 } from "@/services/homeworkTutoringQueries"
+import {
+  homeworkAvailabilityPersistKey,
+  homeworkAvailabilityRowsToPersist,
+} from "@/lib/homeworkAvailabilityPersist"
 import { applyHomeworkRosterStatusChange } from "@/lib/homeworkTutoringRosterPersist"
 import {
   getHomeworkTutoringDataCache,
@@ -140,14 +146,7 @@ const TEACHER_PATH: Record<TeacherPageId, string> = {
 }
 
 function pathAllowedForRole(pathname: string, role: MgmtRole): boolean {
-  if (isHwDayLogsPath(pathname)) {
-    return (
-      role === "admin" ||
-      role === "manager" ||
-      role === "alien" ||
-      role === "teacher"
-    )
-  }
+  if (isHwDayLogsPath(pathname)) return homeworkDayLogsEntryVisible(role)
   if (ADMIN_BY_PATH[pathname]) return role === "admin" || role === "alien"
   if (MANAGER_BY_PATH[pathname]) return role === "manager" || role === "alien"
   if (TEACHER_BY_PATH[pathname]) return role === "teacher"
@@ -304,8 +303,18 @@ export function HomeworkTutoringApp({ teacherNavVisible }: { teacherNavVisible: 
   sheetMonthRef.current = sheetMonth
   const availRef = useRef(avail)
   availRef.current = avail
+  const availPersistChainRef = useRef(Promise.resolve())
   const submitStatusRef = useRef(submitStatus)
   submitStatusRef.current = submitStatus
+  const savedAvailKeyRef = useRef(
+    hydrateHw && initialHwCache!.loadedMonth
+      ? homeworkAvailabilityPersistKey(
+          initialHwCache!.avail,
+          initialHwCache!.submitStatus,
+          initialHwCache!.loadedMonth
+        )
+      : ""
+  )
   const monthRosterStatusRef = useRef(monthRosterStatus)
   monthRosterStatusRef.current = monthRosterStatus
   const loadedMonthRef = useRef(hydrateHw ? initialHwCache!.loadedMonth : "")
@@ -370,6 +379,7 @@ export function HomeworkTutoringApp({ teacherNavVisible }: { teacherNavVisible: 
       availRef.current = nextAvail
       setSubmitStatus(nextStatus)
       submitStatusRef.current = nextStatus
+      savedAvailKeyRef.current = homeworkAvailabilityPersistKey(nextAvail, nextStatus, yearMonth)
       const days = mapDutyDays(roster.days)
       applyRosterDays(yearMonth, days, roster.id, roster.status)
       loadedMonthRef.current = yearMonth
@@ -732,17 +742,20 @@ export function HomeworkTutoringApp({ teacherNavVisible }: { teacherNavVisible: 
 
   const persistDraftAvailSnapshot = useCallback(
     async (entries: AllTeacherAvailability, statuses: AllTeacherSubmitStatus, targetMonth: string) => {
-      for (const [teacherId, status] of Object.entries(statuses)) {
-        if (status !== "草稿" && status !== "已提交") continue
-        try {
-          await persistTeacherAvail(teacherId, status, entries, targetMonth)
-        } catch (e) {
-          reportUserFacingError(e, { source: "HomeworkTutoringApp.persistTeacherAvail" })
-          throw e
-        }
+      const key = homeworkAvailabilityPersistKey(entries, statuses, targetMonth)
+      if (key === savedAvailKeyRef.current) return
+      try {
+        await upsertHomeworkAvailabilityBatch({
+          targetMonth,
+          rows: homeworkAvailabilityRowsToPersist(entries, statuses),
+        })
+        savedAvailKeyRef.current = key
+      } catch (e) {
+        reportUserFacingError(e, { source: "HomeworkTutoringApp.persistTeacherAvail" })
+        throw e
       }
     },
-    [persistTeacherAvail]
+    []
   )
 
   const handlePublishCompanion = useCallback(
@@ -769,32 +782,34 @@ export function HomeworkTutoringApp({ teacherNavVisible }: { teacherNavVisible: 
 
   const persistTeacherAvailNow = useCallback(
     async (teacherId: string, status: "草稿" | "已提交") => {
-      try {
-        await persistTeacherAvail(teacherId, status, availRef.current)
-        setSubmitStatus((prev) => {
-          const next = { ...prev, [teacherId]: status }
-          submitStatusRef.current = next
-          patchHomeworkTutoringDataCache((c) => ({
-            ...c,
-            avail: availRef.current,
-            submitStatus: next,
-          }))
-          return next
-        })
-      } catch (e) {
-        reportUserFacingError(e, { source: "HomeworkTutoringApp.persistTeacherAvail" })
-        throw e
-      }
+      const run = availPersistChainRef.current.catch(() => {}).then(async () => {
+        try {
+          await persistTeacherAvail(teacherId, status, availRef.current)
+          setSubmitStatus((prev) => {
+            const next = { ...prev, [teacherId]: status }
+            submitStatusRef.current = next
+            patchHomeworkTutoringDataCache((c) => ({
+              ...c,
+              avail: availRef.current,
+              submitStatus: next,
+            }))
+            return next
+          })
+        } catch (e) {
+          reportUserFacingError(e, { source: "HomeworkTutoringApp.persistTeacherAvail" })
+          throw e
+        }
+      })
+      availPersistChainRef.current = run
+      return run
     },
     [persistTeacherAvail]
   )
 
   const setAvailKeepingRef: typeof setAvail = useCallback((action) => {
-    setAvail((prev) => {
-      const next = typeof action === "function" ? action(prev) : action
-      availRef.current = next
-      return next
-    })
+    const next = typeof action === "function" ? action(availRef.current) : action
+    availRef.current = next
+    setAvail(next)
   }, [])
 
   const persistMonthRosterStatus = useCallback(
@@ -861,6 +876,15 @@ export function HomeworkTutoringApp({ teacherNavVisible }: { teacherNavVisible: 
   const dutyViewPublishStatus = monthRosterPublishStatus(monthRosterStatus[dutyViewMonth] ?? "未編更")
 
   if (!role) return null
+
+  if (isHwDayLogsPath(pathname) && !homeworkDayLogsEntryVisible(role)) {
+    return (
+      <Navigate
+        to={role === "teacher" ? HW_PATH.submit : homeworkTutoringHomePath(role)}
+        replace
+      />
+    )
+  }
 
   if (role === "teacher" && isWorkspaceDayLogsPath(pathname)) {
     return <Navigate to={teacherDayLogsTargetFromWorkspace(pathname)} replace />
@@ -1067,6 +1091,7 @@ export function HomeworkTutoringApp({ teacherNavVisible }: { teacherNavVisible: 
           academicYearLabel={hwClass?.academicYearLabel ?? "2627"}
           canDeleteDayLogs={role === "admin" || role === "manager" || role === "alien"}
           preferredTeacherId={profile?.teacherId ?? null}
+          showDayLogsEntry={homeworkDayLogsEntryVisible(role)}
         />
       ) : null}
 
