@@ -1457,7 +1457,7 @@ export function ClassDetailView() {
    !(await confirmDialog({
     title: "確認退讀",
     description: isPrivateClass
-     ? `確定將「${s.fullName}」自此班退讀？會保留增退紀錄，並取消今日起尚未取消的預約課堂。若只是手誤加錯人，請改用「其他操作 → 手誤清除」。`
+     ? `確定將「${s.fullName}」自此班退讀？這筆報讀自今日起結束。今日或之後、尚未取消的課堂會取消。已點名的出席不會在這一步刪除；若這班有出席，下一步會再確認是否保留。若只是手誤加錯人，請改用「其他操作 → 手誤清除」。`
      : `確定將「${s.fullName}」自此班退讀？會保留增退紀錄；若只是手誤加錯人，請改用「其他操作 → 手誤清除」。`,
     confirmText: "確認退讀",
     tone: "destructive",
