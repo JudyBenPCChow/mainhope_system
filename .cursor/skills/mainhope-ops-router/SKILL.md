@@ -27,6 +27,7 @@ description: >-
 | 追收學費、未交學費名單、寄 Sophie | `tuition-chase-pdf-mail` |
 | 整月新報讀、新報讀整體報告、十一月新報讀 | `monthly-new-enrollment-report` |
 | 功輔月曆、當值表 PDF、某人某月當值 | `homework-duty-month-pdf`（點名老師則純文字，不出 PDF） |
+| 週末日視圖、星期五日視圖已否寄出 | `weekend-classroom-day-view`（只讀狀態或人手重出；排程已自動寄） |
 | 可否報某月功輔更 | `homework-duty-month-pdf`（只答可否，不出 PDF） |
 | 執行功輔當值通知、寄當值更新 | `homework-duty-change-notify` |
 | 未完成補堂、請假未安排 PDF | `leave-makeup-followup` |

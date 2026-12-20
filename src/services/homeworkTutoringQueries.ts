@@ -1,3 +1,10 @@
+import {
+  HOMEWORK_DUTY_COURSE_CODES,
+  homeworkDutyDivisionLabel,
+  homeworkDutyHm,
+  type HomeworkDutyNoticeResult,
+  type HomeworkDutySlot,
+} from "@/lib/homeworkDutyChangeNotice"
 import { supabase } from "@/lib/supabaseClient"
 import {
   formatYearMonthLabel,
@@ -772,15 +779,121 @@ export async function applyHomeworkOccupancyClassroomMove(opts: {
   await replaceHomeworkDutyAssignments(dutyDayId, patched.holiday ? [] : patched.assignments)
 }
 
+const DUTY_NOTICE_UNCHANGED: HomeworkDutyNoticeResult = {
+  sent: 0,
+  missingEmail: 0,
+  unchanged: true,
+  error: null,
+}
+
+/** 儲存前的兩學部當值，供改動通知比對。放假日不計。 */
+export async function fetchHomeworkDutyNotifySlots(yearMonth: string): Promise<HomeworkDutySlot[]> {
+  if (!supabase) throw new Error("Supabase 未設定")
+  const month = monthFirstDay(yearMonth)
+  const { data: classes, error: classError } = await supabase
+    .from("classes")
+    .select("id, course_code_full")
+    .in("course_code_full", [...HOMEWORK_DUTY_COURSE_CODES])
+  if (classError) throw classError
+  const classRows = (classes ?? []) as Array<{ id: string; course_code_full: string | null }>
+  if (classRows.length === 0) return []
+  const divisionByClass = new Map(
+    classRows.map((row) => [row.id, homeworkDutyDivisionLabel(row.course_code_full)]),
+  )
+  const { data: months, error: monthError } = await supabase
+    .from("homework_tutoring_roster_months")
+    .select("id, class_id")
+    .eq("roster_month", month)
+    .in("class_id", classRows.map((row) => row.id))
+  if (monthError) throw monthError
+  const monthRows = (months ?? []) as Array<{ id: string; class_id: string }>
+  if (monthRows.length === 0) return []
+  const divisionByMonth = new Map(
+    monthRows.map((row) => [row.id, divisionByClass.get(row.class_id) ?? "中學部"]),
+  )
+  const { data: days, error: dayError } = await supabase
+    .from("homework_tutoring_duty_days")
+    .select("id, roster_month_id, duty_date, holiday_label")
+    .in("roster_month_id", monthRows.map((row) => row.id))
+  if (dayError) throw dayError
+  const dayRows = (days ?? []) as Array<{
+    id: string
+    roster_month_id: string
+    duty_date: string
+    holiday_label: string | null
+  }>
+  const openDays = dayRows.filter((day) => !String(day.holiday_label ?? "").trim())
+  if (openDays.length === 0) return []
+  const { data: assignments, error: assignmentError } = await supabase
+    .from("homework_tutoring_duty_assignments")
+    .select("teacher_id, duty_day_id, session_start, session_end")
+    .in("duty_day_id", openDays.map((day) => day.id))
+  if (assignmentError) throw assignmentError
+  const dayById = new Map(openDays.map((day) => [day.id, day]))
+  return ((assignments ?? []) as Array<{
+    teacher_id: string
+    duty_day_id: string
+    session_start: string
+    session_end: string
+  }>).flatMap((row) => {
+    const day = dayById.get(row.duty_day_id)
+    if (!day) return []
+    return [{
+      teacherId: String(row.teacher_id),
+      division: divisionByMonth.get(day.roster_month_id) ?? "中學部",
+      dutyDate: String(day.duty_date ?? "").slice(0, 10),
+      start: homeworkDutyHm(row.session_start),
+      end: homeworkDutyHm(row.session_end),
+    }]
+  })
+}
+
+async function notifyHomeworkDutyChange(
+  yearMonth: string,
+  before: HomeworkDutySlot[],
+): Promise<HomeworkDutyNoticeResult> {
+  if (!supabase) {
+    return { sent: 0, missingEmail: 0, unchanged: false, error: "Supabase 未設定，未寄出當值通知。" }
+  }
+  const { data, error } = await supabase.functions.invoke("homework-duty-change-notify", {
+    body: { yearMonth, before },
+  })
+  if (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { sent: 0, missingEmail: 0, unchanged: false, error: message || "當值通知未能寄出。" }
+  }
+  const payload = (data ?? {}) as {
+    sent?: number
+    missingEmail?: number
+    unchanged?: boolean
+    error?: string | null
+  }
+  return {
+    sent: Number(payload.sent ?? 0),
+    missingEmail: Number(payload.missingEmail ?? 0),
+    unchanged: payload.unchanged === true,
+    error: payload.error ? String(payload.error) : null,
+  }
+}
+
 /**
  * 確定本月編更：持久化當值日 → 標記已編更 → 寫入 schedules 佔室。
+ * 相對儲存前有變動時，即時通知相關老師，以及 Sophie、Mark、Christine。
  */
 export async function publishHomeworkRosterMonth(opts: {
   classId: string
   academicYearId: string
   yearMonth: string
   dutyDays: PublishHomeworkDutyDayInput[]
-}): Promise<{ scheduleCount: number }> {
+}): Promise<{ scheduleCount: number; notice: HomeworkDutyNoticeResult }> {
+  let before: HomeworkDutySlot[] | null = null
+  let beforeError: string | null = null
+  try {
+    before = await fetchHomeworkDutyNotifySlots(opts.yearMonth)
+  } catch (err) {
+    beforeError = err instanceof Error ? err.message : String(err)
+  }
+
   const roster = await ensureHomeworkRosterMonth({
     classId: opts.classId,
     academicYearId: opts.academicYearId,
@@ -811,7 +924,30 @@ export async function publishHomeworkRosterMonth(opts: {
     dutyDays: opts.dutyDays,
   })
 
-  return { scheduleCount }
+  if (beforeError || before === null) {
+    return {
+      scheduleCount,
+      notice: {
+        sent: 0,
+        missingEmail: 0,
+        unchanged: false,
+        error: beforeError || "未能讀取儲存前的當值，未寄出通知。",
+      },
+    }
+  }
+  try {
+    const notice = await notifyHomeworkDutyChange(opts.yearMonth, before)
+    return { scheduleCount, notice }
+  } catch (err) {
+    return {
+      scheduleCount,
+      notice: {
+        ...DUTY_NOTICE_UNCHANGED,
+        unchanged: false,
+        error: err instanceof Error ? err.message : "當值通知未能寄出。",
+      },
+    }
+  }
 }
 
 export { formatYearMonthLabel }
